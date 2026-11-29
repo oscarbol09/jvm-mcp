@@ -307,9 +307,10 @@ class JvmDiagnosticToolHandlerTest {
                 .contains("mapped");
     }
 
-    @Test
-    @DisplayName("get_thread_diagnostics returns summary, deadlocks, and top CPU threads")
-    void testGetThreadDiagnostics() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @DisplayName("get_thread_diagnostics returns one JSON envelope for all diagnostics")
+    void testGetThreadDiagnostics(boolean includeVirtualThreads) throws Exception {
         when(mockAttachService.attach("100")).thenReturn(AttachResult.success("100", null));
 
         JvmDiagnosticToolHandler handler =
@@ -317,20 +318,28 @@ class JvmDiagnosticToolHandlerTest {
                         mockAttachService, (vm, p) -> JmxConnectionManager.connectLocal());
 
         Map<String, Object> result =
-                handler.execute("get_thread_diagnostics", Map.of("pid", 100, "topCpuLimit", 1));
+                handler.execute(
+                        "get_thread_diagnostics",
+                        includeVirtualThreads
+                                ? Map.of(
+                                        "pid", 100, "topCpuLimit", 1, "includeVirtualThreads", true)
+                                : Map.of("pid", 100, "topCpuLimit", 1));
         assertThat(result.get("isError")).isNull();
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> content = (List<Map<String, Object>>) result.get("content");
-        assertThat(content).hasSize(3);
-        assertThat(content.get(0).get("text").toString()).contains("totalCount");
-        // Both blocks are plain JSON, so a client can parse each one (#92).
-        assertThat(SimpleJson.parseObject(content.get(0).get("text").toString()))
-                .containsKey("totalCount");
-        Map<String, Object> deadlocks =
-                SimpleJson.parseObject(content.get(1).get("text").toString());
+        assertThat(content).hasSize(1);
+        assertThat(content.get(0)).containsEntry("type", "text");
+        Map<String, Object> diagnostics =
+                SimpleJson.parseObject(content.get(0).get("text").toString());
+        assertThat(diagnostics).containsOnlyKeys("summary", "deadlocks", "topCpuThreads");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> summary = (Map<String, Object>) diagnostics.get("summary");
+        assertThat(summary).containsKey("totalCount");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> deadlocks = (Map<String, Object>) diagnostics.get("deadlocks");
         assertThat(deadlocks).containsEntry("status", "NONE");
         assertThat(deadlocks).containsKey("deadlockCount");
-        Object topCpuThreads = SimpleJson.parse(content.get(2).get("text").toString());
+        Object topCpuThreads = diagnostics.get("topCpuThreads");
         assertThat(topCpuThreads).isInstanceOf(List.class);
         assertThat((List<?>) topCpuThreads).hasSizeLessThanOrEqualTo(1);
         if (!((List<?>) topCpuThreads).isEmpty()) {

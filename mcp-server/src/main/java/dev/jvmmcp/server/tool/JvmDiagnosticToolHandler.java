@@ -10,6 +10,7 @@ import dev.jvmmcp.core.jmx.MemoryMXBeanClient;
 import dev.jvmmcp.core.jmx.ThreadMXBeanClient;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -312,29 +313,17 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                             includeVirtualThreads ? getJavaSpecificationVersion(vm) : null;
                     try (ThreadMXBeanClient threadClient =
                             new ThreadMXBeanClient(jmxManager.getMBeanServerConnection())) {
-                        content.add(
-                                Map.of(
-                                        "type",
-                                        "text",
-                                        "text",
-                                        SimpleJson.toJson(
-                                                includeVirtualThreads
-                                                        ? threadClient.getThreadSummary(
-                                                                pid, true, javaSpecificationVersion)
-                                                        : threadClient.getThreadSummary(pid))));
-                        content.add(
-                                Map.of(
-                                        "type",
-                                        "text",
-                                        "text",
-                                        SimpleJson.toJson(threadClient.detectDeadlocks())));
-                        content.add(
-                                Map.of(
-                                        "type",
-                                        "text",
-                                        "text",
-                                        SimpleJson.toJson(
-                                                threadClient.getTopCpuThreads(pid, topCpuLimit))));
+                        Map<String, Object> diagnostics = new LinkedHashMap<>();
+                        diagnostics.put(
+                                "summary",
+                                includeVirtualThreads
+                                        ? threadClient.getThreadSummary(
+                                                pid, true, javaSpecificationVersion)
+                                        : threadClient.getThreadSummary(pid));
+                        diagnostics.put("deadlocks", threadClient.detectDeadlocks());
+                        diagnostics.put(
+                                "topCpuThreads", threadClient.getTopCpuThreads(pid, topCpuLimit));
+                        content.add(Map.of("type", "text", "text", SimpleJson.toJson(diagnostics)));
                     }
                 } else if ("get_thread_dump".equals(toolName)) {
                     String javaSpecificationVersion =
