@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Hikari pool config `ObjectName` lookup** (#346, #368): Replaced global `type=Pool` substring replacement in `HikariMXBeanClient.getMaximumPoolSize` with `ObjectName` domain and `getKeyPropertyList()` construction so only the `type` property changes when a pool name contains `type=Pool`.
+- **Cross-schema PostgreSQL foreign-key target schema** (#345, #366): Added `foreignSchema` to `PostgresModels.ForeignKeyInfo` (preserving the 5-argument constructor) and joined `pg_namespace` on `confrelid`'s relation in `PostgresSchemaReader.getForeignKeys`.
+- **Combined `--threshold-ms` and `--dump --json` output in `ThreadsCommand`** (#339, #365): Emitted a composite JSON object (`blockedThreads` and `threadDump`) when combining a positive `--threshold-ms` with `--dump` and `--json` while preserving single-report JSON shapes.
+- **Locale-independent case normalization in `DoctorCommand`** (#350, #363): Switched `os.name` and JVM vendor/VM name `toLowerCase()` calls to `Locale.ROOT` so Linux and IBM/OpenJ9 checks work in Turkish and Azerbaijani locales.
+- **`JAVA VERSION` column in `ListCommand` table output** (#351, #362): Added the `JAVA VERSION` column (with `N/A` fallback when `null`) after `PID` and sized the separator dynamically from the header width without altering `--json` output.
+- **Single-host JDBC URLs with commas in query parameters** (#348, #364): Removed the redundant whole-URL comma check in `PostgresSchemaReader.validateJdbcUrl` so valid query parameters with commas pass while `uri.getRawAuthority().contains(",")` still blocks multi-host SSRF URLs.
+- **Actuator metrics path resolution when base URL ends with `/actuator`** (#337, #361): Added `ActuatorClient.metricsPath()` across `getMetrics`, `getMetric`, and `getMetricsBatch` so `/actuator` is not duplicated when already present in `baseUrl`.
+- **`SimpleJson` serialization depth errors inside records** (#355, #360): Narrowed record component reflection handling to `ReflectiveOperationException` and moved recursive `toJson` calls outside the `try` block so depth-limit `IllegalArgumentException` failures propagate instead of silently serializing `null`.
+- **Standard JMX unquoting for Hikari pool names** (#357, #359): Updated `HikariMXBeanClient.extractPoolName` to decode quoted `name` properties via `ObjectName.unquote` (with substring fallback) instead of leaving escaped quotes and backslashes intact.
+- **Single-aggregation PostgreSQL column counts** (#104, #331): Replaced the correlated `information_schema.columns` subquery in `PostgresSchemaReader.getTables` with a `pg_catalog.pg_attribute` CTE respecting `pg_has_role` and `has_column_privilege` while preserving TOAST/partitioned size calculation and `GREATEST(0, c.reltuples::bigint)` row estimates.
+
 ## [1.2.0] - 2026-11-28
 
 ### Added
