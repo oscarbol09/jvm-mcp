@@ -1,6 +1,7 @@
 package dev.jvmmcp;
 
 import dev.jvmmcp.core.attach.JvmAttachService;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import picocli.CommandLine.Command;
 
@@ -41,7 +42,7 @@ public class DoctorCommand implements Callable<Integer> {
                 System.out);
         checkContainerEnvironment(System.out);
 
-        String osName = System.getProperty("os.name", "").toLowerCase();
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (osName.contains("linux")) {
             checkLinuxPtraceScope(System.out);
         }
@@ -104,7 +105,7 @@ public class DoctorCommand implements Callable<Integer> {
     static void checkJvmVendor(String vendor, String vmName, java.io.PrintStream out) {
         String combined =
                 ((vendor != null ? vendor : "") + " " + (vmName != null ? vmName : ""))
-                        .toLowerCase();
+                        .toLowerCase(Locale.ROOT);
         if (combined.contains("openj9")
                 || combined.contains("semeru")
                 || combined.contains("ibm")) {
