@@ -24,7 +24,19 @@ public final class PostgresModels {
             String constraintName,
             String sourceColumn,
             String foreignTableName,
-            String foreignColumn) {}
+            String foreignColumn,
+            String foreignSchema) {
+
+        /** Retains the constructor used by clients that do not supply a target schema. */
+        public ForeignKeyInfo(
+                String tableName,
+                String constraintName,
+                String sourceColumn,
+                String foreignTableName,
+                String foreignColumn) {
+            this(tableName, constraintName, sourceColumn, foreignTableName, foreignColumn, null);
+        }
+    }
 
     public record SchemaInfo(
             String schemaName,

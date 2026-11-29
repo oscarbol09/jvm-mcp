@@ -446,12 +446,14 @@ public class PostgresSchemaReader implements AutoCloseable {
                 c.conname AS constraint_name,
                 c_src.relname AS source_table,
                 a_src.attname AS source_column,
+                n_tgt.nspname AS foreign_schema,
                 c_tgt.relname AS foreign_table,
                 a_tgt.attname AS foreign_column
             FROM pg_constraint c
             JOIN pg_namespace n ON n.oid = c.connamespace
             JOIN pg_class c_src ON c_src.oid = c.conrelid
             JOIN pg_class c_tgt ON c_tgt.oid = c.confrelid
+            JOIN pg_namespace n_tgt ON n_tgt.oid = c_tgt.relnamespace
             CROSS JOIN LATERAL unnest(c.conkey, c.confkey) AS u(src_attnum, tgt_attnum)
             JOIN pg_attribute a_src ON a_src.attrelid = c.conrelid AND a_src.attnum = u.src_attnum
             JOIN pg_attribute a_tgt ON a_tgt.attrelid = c.confrelid AND a_tgt.attnum = u.tgt_attnum
@@ -473,7 +475,8 @@ public class PostgresSchemaReader implements AutoCloseable {
                                                 rs.getString("constraint_name"),
                                                 rs.getString("source_column"),
                                                 rs.getString("foreign_table"),
-                                                rs.getString("foreign_column")));
+                                                rs.getString("foreign_column"),
+                                                rs.getString("foreign_schema")));
                             }
                         }
                         return result;

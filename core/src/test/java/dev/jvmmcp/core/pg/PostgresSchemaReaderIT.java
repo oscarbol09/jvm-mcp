@@ -90,6 +90,7 @@ class PostgresSchemaReaderIT {
         assertThat(schemaInfo.foreignKeys()).hasSize(1);
         assertThat(schemaInfo.foreignKeys().getFirst().tableName()).isEqualTo("orders");
         assertThat(schemaInfo.foreignKeys().getFirst().foreignTableName()).isEqualTo("users");
+        assertThat(schemaInfo.foreignKeys().getFirst().foreignSchema()).isEqualTo("public");
         assertThat(schemaInfo.foreignKeys().getFirst().sourceColumn()).isEqualTo("user_id");
         assertThat(schemaInfo.foreignKeys().getFirst().foreignColumn()).isEqualTo("id");
     }
@@ -115,6 +116,7 @@ class PostgresSchemaReaderIT {
         ForeignKeyInfo foreignKey = schemaInfo.foreignKeys().getFirst();
         assertThat(foreignKey.tableName()).isEqualTo("Order Items");
         assertThat(foreignKey.foreignTableName()).isEqualTo("Account");
+        assertThat(foreignKey.foreignSchema()).isEqualTo("issue_72_target");
         assertThat(foreignKey.sourceColumn()).isEqualTo("account_id");
         assertThat(foreignKey.foreignColumn()).isEqualTo("id");
     }
