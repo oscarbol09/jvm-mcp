@@ -51,10 +51,17 @@ public class ListCommand implements Callable<Integer> {
             return 0;
         }
 
-        System.out.printf(
-                "%-10s %-16s %-30s %-30s %-10s%n",
-                "PID", "FRAMEWORK", "MAIN CLASS", "DISPLAY NAME", "ATTACHABLE");
-        System.out.println("-".repeat(100));
+        String header =
+                String.format(
+                        "%-10s %-14s %-16s %-30s %-30s %-10s",
+                        "PID",
+                        "JAVA VERSION",
+                        "FRAMEWORK",
+                        "MAIN CLASS",
+                        "DISPLAY NAME",
+                        "ATTACHABLE");
+        System.out.println(header);
+        System.out.println("-".repeat(header.length()));
 
         for (JvmProcess jvm : jvms) {
             String mainClass = jvm.mainClass();
@@ -67,9 +74,11 @@ public class ListCommand implements Callable<Integer> {
                 displayName = displayName.substring(0, 25) + "...";
             }
 
+            String javaVersion = jvm.javaVersion() != null ? jvm.javaVersion() : "N/A";
             System.out.printf(
-                    "%-10d %-16s %-30s %-30s %-10s%n",
+                    "%-10d %-14s %-16s %-30s %-30s %-10s%n",
                     jvm.pid(),
+                    javaVersion,
                     jvm.framework().getDisplayName(),
                     mainClass,
                     displayName,
