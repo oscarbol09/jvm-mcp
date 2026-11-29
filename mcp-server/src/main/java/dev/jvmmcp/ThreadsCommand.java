@@ -8,6 +8,7 @@ import dev.jvmmcp.core.model.*;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
@@ -35,7 +36,7 @@ public class ThreadsCommand implements Callable<Integer> {
 
     @Option(
             names = {"--json"},
-            description = "Output the selected thread report in JSON format")
+            description = "Output JSON; with --dump and a positive threshold, include both reports")
     boolean json;
 
     @Option(
@@ -115,8 +116,21 @@ public class ThreadsCommand implements Callable<Integer> {
 
                     if (threshold > 0 || flags.blockedOnly) {
                         if (json) {
-                            System.out.println(
-                                    SimpleJson.toJson(client.findBlockedThreads(threshold)));
+                            List<BlockedThreadDetail> blocked =
+                                    client.findBlockedThreads(threshold);
+                            if (flags.dump) {
+                                ThreadDump dump =
+                                        collectThreadDump(client, javaSpecificationVersion);
+                                System.out.println(
+                                        SimpleJson.toJson(
+                                                Map.of(
+                                                        "blockedThreads",
+                                                        blocked,
+                                                        "threadDump",
+                                                        dump)));
+                            } else {
+                                System.out.println(SimpleJson.toJson(blocked));
+                            }
                             return 0;
                         }
                         printBlockedThreads(client);
@@ -126,14 +140,7 @@ public class ThreadsCommand implements Callable<Integer> {
                         if (json) {
                             System.out.println(
                                     SimpleJson.toJson(
-                                            includeVirtualThreads
-                                                    ? client.getThreadDump(
-                                                            pid,
-                                                            true,
-                                                            true,
-                                                            true,
-                                                            javaSpecificationVersion)
-                                                    : client.getThreadDump(pid)));
+                                            collectThreadDump(client, javaSpecificationVersion)));
                             return 0;
                         }
                         printThreadDump(client, javaSpecificationVersion);
@@ -231,6 +238,13 @@ public class ThreadsCommand implements Callable<Integer> {
         } else {
             System.out.println("No deadlocked threads detected.");
         }
+    }
+
+    private ThreadDump collectThreadDump(ThreadMXBeanClient client, String javaSpecificationVersion)
+            throws Exception {
+        return includeVirtualThreads
+                ? client.getThreadDump(pid, true, true, true, javaSpecificationVersion)
+                : client.getThreadDump(pid);
     }
 
     private void printBlockedThreads(ThreadMXBeanClient client) throws Exception {
