@@ -151,9 +151,10 @@ public class HikariMXBeanClient implements HikariDiagnosticPort {
 
     int getMaximumPoolSize(ObjectName poolObjectName) throws IOException {
         try {
-            String configNameStr =
-                    poolObjectName.toString().replace("type=Pool", "type=PoolConfig");
-            ObjectName configName = new ObjectName(configNameStr);
+            var properties = poolObjectName.getKeyPropertyList();
+            properties.computeIfPresent(
+                    "type", (key, type) -> type.replaceFirst("^Pool", "PoolConfig"));
+            ObjectName configName = new ObjectName(poolObjectName.getDomain(), properties);
             return (Integer) mbsc.getAttribute(configName, "MaximumPoolSize");
         } catch (Exception e) {
             throw new IOException("Failed to read maximum pool size from config MBean", e);
