@@ -867,6 +867,37 @@ class ThreadsCommandTest {
     }
 
     @Test
+    void shouldIncludeBothReportsWhenDumpAndThresholdAreRequestedAsJson() throws Exception {
+        long targetPid = 100L;
+        ThreadMXBeanClient mockClient = Mockito.mock(ThreadMXBeanClient.class);
+        ThreadDump dump =
+                new ThreadDump(
+                        targetPid,
+                        java.time.Instant.parse("2026-10-31T00:00:00Z"),
+                        0,
+                        List.of(),
+                        List.of());
+        when(mockClient.findBlockedThreads(500)).thenReturn(List.of());
+        when(mockClient.getThreadDump(targetPid)).thenReturn(dump);
+
+        ThreadsCommand command = newJsonCommand(targetPid, mockClient);
+        command.threadFlags.dump = true;
+        command.threshold = 500;
+
+        Object output = SimpleJson.parse(executeJsonCommand(command));
+
+        assertThat(output)
+                .isEqualTo(
+                        java.util.Map.of(
+                                "blockedThreads",
+                                List.of(),
+                                "threadDump",
+                                SimpleJson.parse(SimpleJson.toJson(dump))));
+        Mockito.verify(mockClient).findBlockedThreads(500);
+        Mockito.verify(mockClient).getThreadDump(targetPid);
+    }
+
+    @Test
     void shouldForwardVirtualThreadDumpOptInForJson() throws Exception {
         long targetPid = 100L;
         ThreadMXBeanClient mockClient = Mockito.mock(ThreadMXBeanClient.class);
