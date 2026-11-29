@@ -54,7 +54,7 @@ class ListCommandTest {
     }
 
     @Test
-    @DisplayName("Direct invocation of ListCommand should format running JVMs with truncation")
+    @DisplayName("ListCommand should show Java versions and truncate long names")
     void shouldFormatJvmListWithTruncation() {
         String exact28 = "1234567890123456789012345678";
 
@@ -64,10 +64,10 @@ class ListCommandTest {
                                 101L,
                                 "abcdefghijklmnopqrstuvwxyz1234567890",
                                 "org.example.service.very.long.package.name.MainApplicationClass",
-                                "21",
+                                "21.0.2",
                                 Framework.SPRING_BOOT,
                                 true),
-                        new JvmProcess(102L, "ShortApp", "App", "21", Framework.QUARKUS, true),
+                        new JvmProcess(102L, "ShortApp", "App", null, Framework.QUARKUS, true),
                         new JvmProcess(
                                 103L, "ExactApp", exact28, "21", Framework.PLAIN_JAVA, true));
 
@@ -85,15 +85,21 @@ class ListCommandTest {
             assertThat(exitCode).isZero();
 
             String output = out.toString();
-            assertThat(output).contains("ATTACHABLE");
-            assertThat(output).contains("-".repeat(100));
+            assertThat(output).contains("PID        JAVA VERSION", "ATTACHABLE");
+            List<String> lines = output.lines().toList();
+            assertThat(lines.get(1)).isEqualTo("-".repeat(lines.getFirst().length()));
             assertThat(output)
                     .contains(
-                            "101        Spring Boot      org.example.service.very....   abcdefghijklmnopqrstuvwxy...");
+                            "101        21.0.2         Spring Boot      "
+                                    + "org.example.service.very....   abcdefghijklmnopqrstuvwxy...");
             assertThat(output)
                     .contains(
-                            "102        Quarkus          App                            ShortApp");
-            assertThat(output).contains("103        Plain Java       " + exact28 + "   ExactApp");
+                            "102        N/A            Quarkus          App                            ShortApp");
+            assertThat(output)
+                    .contains(
+                            "103        21             Plain Java       "
+                                    + exact28
+                                    + "   ExactApp");
         } finally {
             System.setOut(originalOut);
         }
@@ -236,8 +242,8 @@ class ListCommandTest {
             String output = out.toString().trim();
             assertThat(SimpleJson.parse(output)).isInstanceOf(List.class);
             assertThat(output)
-                    .contains("\"pid\":101")
-                    .doesNotContain("FRAMEWORK", "MAIN CLASS", "----");
+                    .contains("\"pid\":101", "\"javaVersion\":\"21\"")
+                    .doesNotContain("JAVA VERSION", "FRAMEWORK", "MAIN CLASS", "----");
         } finally {
             System.setOut(originalOut);
         }
