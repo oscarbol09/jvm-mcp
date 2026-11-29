@@ -112,10 +112,11 @@ public class PostgresSchemaReader implements AutoCloseable {
             throw new IllegalArgumentException(
                     "Invalid PostgreSQL JDBC URL: must start with jdbc:postgresql://");
         }
-        if (jdbcUrl.contains(",")) {
-            throw new IllegalArgumentException(
-                    "SSRF Protection: Multi-host JDBC URLs are prohibited");
-        }
+
+        // Multi-host SSRF is enforced on the parsed authority below (rawAuthority check).
+        // A naive comma check on the whole URL string is intentionally NOT done here because
+        // commas are legal inside query parameter values (e.g. ?currentSchema=tenant,public)
+        // and would otherwise reject valid single-host URLs.
 
         String uriStr = jdbcUrl.substring(5); // strip "jdbc:"
         java.net.URI uri;

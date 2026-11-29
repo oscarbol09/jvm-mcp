@@ -46,6 +46,18 @@ class PostgresSchemaReaderValidationTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "jdbc:postgresql://localhost:5432/mydb?currentSchema=tenant1,public",
+                "jdbc:postgresql://localhost:5432/mydb?targetServerType=primary&ApplicationName=app,v1",
+                "jdbc:postgresql://127.0.0.1:5432/mydb?currentSchema=a,b,c"
+            })
+    @DisplayName("Single-host URLs with commas inside query parameter values must be accepted")
+    void shouldAcceptCommasInQueryParameters(String url) {
+        assertThatCode(() -> PostgresSchemaReader.validateJdbcUrl(url)).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
                 "jdbc:postgresql://169.254.169.254/latest/meta-data",
                 "jdbc:postgresql://google.com:5432/db",
                 "jdbc:postgresql://10.0.0.1:5432/internal",
