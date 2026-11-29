@@ -215,6 +215,16 @@ class HikariMXBeanClientTest {
         }
     }
 
+    @Test
+    void preservesPoolNameWhenLookingUpMaximumSize() throws Exception {
+        ObjectName pool = new ObjectName("com.zaxxer.hikari:name=\"type=Pool\",type=Pool");
+        ObjectName config = new ObjectName("com.zaxxer.hikari:name=\"type=Pool\",type=PoolConfig");
+        when(mockMbsc.getAttribute(config, "MaximumPoolSize")).thenReturn(7);
+        try (HikariMXBeanClient client = new HikariMXBeanClient(mockMbsc)) {
+            assertThat(client.getMaximumPoolSize(pool)).isEqualTo(7);
+        }
+    }
+
     private void stubHealthyPool(ObjectName poolName) throws Exception {
         when(mockMbsc.getAttribute(poolName, "ActiveConnections")).thenReturn(1);
         when(mockMbsc.getAttribute(poolName, "IdleConnections")).thenReturn(2);
