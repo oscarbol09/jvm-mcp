@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import picocli.CommandLine;
@@ -148,6 +149,20 @@ class DoctorCommandTest {
         out.reset();
         DoctorCommand.checkJvmVendor(null, null, ps);
         assertThat(out.toString()).contains("HotSpot-compatible JVM detected (Standard)");
+    }
+
+    @Test
+    @DisplayName("checkJvmVendor detects IBM under a Turkish default locale")
+    void shouldCheckJvmVendorInTurkishLocale() {
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            DoctorCommand.checkJvmVendor("IBM Corporation", "Some VM", new PrintStream(out));
+            assertThat(out.toString()).contains("Detected OpenJ9 / IBM JVM");
+        } finally {
+            Locale.setDefault(original);
+        }
     }
 
     @Test
