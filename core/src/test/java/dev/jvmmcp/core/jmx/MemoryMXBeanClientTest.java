@@ -168,6 +168,42 @@ class MemoryMXBeanClientTest {
     }
 
     @Test
+    @DisplayName("evaluatePressure ignores concurrent and cycle collectors regardless of case")
+    void shouldIgnoreConcurrentCollectorsRegardlessOfCase() {
+        MemoryUsageInfo normalHeap = new MemoryUsageInfo(100, 200, 1000, 1000, 20.0, 20.0, 100.0);
+        MemoryPressure pressure =
+                memoryClient.evaluatePressure(
+                        normalHeap,
+                        List.of(),
+                        List.of(
+                                new GarbageCollectorInfo(
+                                        "concurrent mark", 3, 9000, new String[] {"tenured"}),
+                                new GarbageCollectorInfo(
+                                        "global CYCLES", 4, 5000, new String[] {"tenured"})),
+                        10000L);
+
+        assertThat(pressure.level()).isEqualTo(MemoryPressureLevel.NORMAL);
+        assertThat(pressure.totalGcTimeMs()).isEqualTo(14000);
+        assertThat(pressure.recommendation()).doesNotContain("CRITICAL");
+    }
+
+    @Test
+    @DisplayName("evaluatePressure counts a collector with a null name as a pause collector")
+    void shouldCountNullCollectorNameAsPause() {
+        MemoryUsageInfo normalHeap = new MemoryUsageInfo(100, 200, 1000, 1000, 20.0, 20.0, 100.0);
+        MemoryPressure pressure =
+                memoryClient.evaluatePressure(
+                        normalHeap,
+                        List.of(),
+                        List.of(new GarbageCollectorInfo(null, 2, 3000, new String[] {"heap"})),
+                        10000L);
+
+        assertThat(pressure.level()).isEqualTo(MemoryPressureLevel.CRITICAL);
+        assertThat(pressure.totalGcTimeMs()).isEqualTo(3000);
+        assertThat(pressure.totalGcCount()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName(
             "evaluatePressure flags CRITICAL for pause time over 20% of uptime and caps the percent at 100")
     void shouldFlagCriticalPauseOverheadAndCapThePercent() {
