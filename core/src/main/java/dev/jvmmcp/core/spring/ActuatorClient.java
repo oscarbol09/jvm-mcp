@@ -245,6 +245,9 @@ public class ActuatorClient {
         }
         URI baseUri = URI.create(baseUrl.endsWith("/") ? baseUrl : baseUrl + "/");
         String relativePath = targetPath.replaceFirst("^/+", "");
+        if (baseUri.getRawPath().endsWith("/actuator/") && relativePath.startsWith("actuator/")) {
+            relativePath = "./" + relativePath.substring("actuator/".length());
+        }
         URI relativeUri = URI.create(relativePath);
         if (relativeUri.isAbsolute() || relativeUri.getRawAuthority() != null) {
             throw new IllegalArgumentException(
