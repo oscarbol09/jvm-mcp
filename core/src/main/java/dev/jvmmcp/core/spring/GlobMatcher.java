@@ -50,6 +50,6 @@ public final class GlobMatcher {
             }
         }
         regex.append("$");
-        return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE);
+        return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     }
 }
