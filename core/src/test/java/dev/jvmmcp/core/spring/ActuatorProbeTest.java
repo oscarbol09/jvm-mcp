@@ -390,6 +390,15 @@ class ActuatorProbeTest {
                 .containsExactly("http://localhost:8080" + path);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator", "/actuator/", "/actuator///", "/app/actuator"})
+    void shouldNotDuplicateActuatorSegmentWhenBaseUrlEndsWithActuator(String path) {
+        String expected = "http://localhost:8080" + path.replaceAll("/+$", "") + "/beans";
+
+        assertThat(ActuatorProbe.candidateBeansUrls(" http://localhost:8080" + path + " "))
+                .containsExactly(expected);
+    }
+
     @Test
     void shouldFetchNormalizedContextPathWithFallback() {
         List<String> paths = new CopyOnWriteArrayList<>();

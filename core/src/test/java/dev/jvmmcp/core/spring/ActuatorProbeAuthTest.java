@@ -121,6 +121,8 @@ class ActuatorProbeAuthTest {
                 .containsExactly("https://host:8443/actuator/beans", "https://host:8443/beans");
         assertThat(ActuatorProbe.candidateBeansUrls("https://host/management/beans"))
                 .containsExactly("https://host/management/beans");
+        assertThat(ActuatorProbe.candidateBeansUrls("https://host/actuator"))
+                .containsExactly("https://host/actuator/beans");
     }
 
     @Test
