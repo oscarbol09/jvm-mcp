@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Turkish-locale regression test for `DoctorCommand.checkJvmVendor`** (#350, #383): Added `shouldCheckJvmVendorInTurkishLocale` in `DoctorCommandTest` to verify IBM/OpenJ9 detection under `tr-TR`.
+
 ### Fixed
+- **GC pause collector matching and null safety** (#375, #386): Switched `MemoryMXBeanClient.isPauseCollector` to `Locale.ROOT` case-insensitive matching for `concurrent` and `cycles`, and counted `null` collector names conservatively as pause collectors instead of throwing `NullPointerException`.
+- **Locale-independent Actuator `metrics/` CLI routing** (#371, #385): Updated `ActuatorCommand` to lowercase `metrics/` route prefixes using `Locale.ROOT` so uppercase `METRICS/...` arguments resolve properly in Turkish and Azerbaijani locales.
+- **Secret redaction inside `Set` collections** (#373, #384): Added `Set<?>` handling to `SensitiveDataRedactor.redactDeep` returning a new `LinkedHashSet` while preserving encounter order and input immutability.
+- **Unified JSON envelope for `get_thread_diagnostics`** (#353, #382): Combined `summary`, `deadlocks`, and `topCpuThreads` into a single JSON object text block in `JvmDiagnosticToolHandler` and updated the `README.md` tool summary.
+- **Trailing PATH semicolon sanitization in `install.ps1`** (#378, #381): Filtered empty and whitespace-only segments before joining `User` PATH and `$env:Path` in `install.ps1` to prevent `;;` entries.
+- **Actuator base-path `/actuator` prefix resolution in `fetchEndpoint`** (#352, #367): Avoided duplicating `/actuator/` when `baseUrl` already ends with `/actuator` across `getHealth()`, `getStartup()`, and `fetchEndpoint("/actuator/...")`.
 - **Hikari pool config `ObjectName` lookup** (#346, #368): Replaced global `type=Pool` substring replacement in `HikariMXBeanClient.getMaximumPoolSize` with `ObjectName` domain and `getKeyPropertyList()` construction so only the `type` property changes when a pool name contains `type=Pool`.
 - **Cross-schema PostgreSQL foreign-key target schema** (#345, #366): Added `foreignSchema` to `PostgresModels.ForeignKeyInfo` (preserving the 5-argument constructor) and joined `pg_namespace` on `confrelid`'s relation in `PostgresSchemaReader.getForeignKeys`.
 - **Combined `--threshold-ms` and `--dump --json` output in `ThreadsCommand`** (#339, #365): Emitted a composite JSON object (`blockedThreads` and `threadDump`) when combining a positive `--threshold-ms` with `--dump` and `--json` while preserving single-report JSON shapes.
