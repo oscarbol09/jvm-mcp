@@ -7,6 +7,7 @@ import java.lang.System.Logger;
 import java.lang.management.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import javax.management.MBeanServerConnection;
 
 /** Diagnostic client querying JVM Memory and Garbage Collector MXBeans via JMX. */
@@ -206,7 +207,11 @@ public class MemoryMXBeanClient implements MemoryDiagnosticPort {
 
     /** Pause collectors stop the mutator. Concurrent and cycle beans do not. */
     private static boolean isPauseCollector(String name) {
-        return !name.contains("Concurrent") && !name.endsWith("Cycles");
+        if (name == null) {
+            return true;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        return !lower.contains("concurrent") && !lower.endsWith("cycles");
     }
 
     @Override
