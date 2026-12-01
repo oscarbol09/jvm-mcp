@@ -33,7 +33,11 @@ public class PostgresMissingIndexesTest {
         fixture = DriverManager.getConnection(database);
         try (var statement = fixture.createStatement()) {
             statement.execute(
-                    "CREATE TABLE relation_sizes (relid BIGINT PRIMARY KEY, size_bytes BIGINT)");
+                    """
+                CREATE TABLE relation_sizes (
+                    relid BIGINT PRIMARY KEY, size_bytes BIGINT, toast_bytes BIGINT DEFAULT 0
+                )
+                """);
             statement.execute(
                     """
                 CREATE TABLE pg_stat_user_tables (
@@ -45,6 +49,8 @@ public class PostgresMissingIndexesTest {
                     "CREATE ALIAS pg_relation_size FOR '"
                             + getClass().getName()
                             + ".relationSize'");
+            statement.execute(
+                    "CREATE ALIAS pg_table_size FOR '" + getClass().getName() + ".tableSize'");
         }
         // Execute the real query against deterministic statistics, without a PostgreSQL server or
         // pool.
@@ -135,6 +141,18 @@ public class PostgresMissingIndexesTest {
     }
 
     @Test
+    void countsToastStorageTowardsTheTableSizeThreshold() throws Exception {
+        addTable(1, "public", "toast_heavy", MIB / 2, 101, 20000, 0L);
+        addToastBytes(1, 2 * MIB);
+        addTable(2, "public", "small_with_toast", MIB / 2, 101, 30000, 0L);
+        addToastBytes(2, MIB / 4);
+
+        assertThat(reader.findMissingIndexes("public", MIB).candidates())
+                .extracting(PostgresModels.MissingIndexCandidate::tableName)
+                .containsExactly("toast_heavy");
+    }
+
+    @Test
     void rejectsNegativeThresholdBeforeOpeningAConnection() {
         assertThatThrownBy(() -> reader.findMissingIndexes("public", -1))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -170,7 +188,8 @@ public class PostgresMissingIndexesTest {
             Long indexScans)
             throws SQLException {
         try (PreparedStatement sizes =
-                        fixture.prepareStatement("INSERT INTO relation_sizes VALUES (?, ?)");
+                        fixture.prepareStatement(
+                                "INSERT INTO relation_sizes (relid, size_bytes) VALUES (?, ?)");
                 PreparedStatement stats =
                         fixture.prepareStatement(
                                 "INSERT INTO pg_stat_user_tables VALUES (?, ?, ?, ?, ?, ?, ?)")) {
@@ -185,6 +204,28 @@ public class PostgresMissingIndexesTest {
             stats.setObject(6, indexScans);
             stats.setLong(7, 50);
             stats.executeUpdate();
+        }
+    }
+
+    private void addToastBytes(long id, long bytes) throws SQLException {
+        try (PreparedStatement statement =
+                fixture.prepareStatement(
+                        "UPDATE relation_sizes SET toast_bytes = ? WHERE relid = ?")) {
+            statement.setLong(1, bytes);
+            statement.setLong(2, id);
+            statement.executeUpdate();
+        }
+    }
+
+    public static long tableSize(Connection connection, long relationId) throws SQLException {
+        try (PreparedStatement statement =
+                connection.prepareStatement(
+                        "SELECT size_bytes + toast_bytes FROM relation_sizes WHERE relid = ?")) {
+            statement.setLong(1, relationId);
+            try (var result = statement.executeQuery()) {
+                result.next();
+                return result.getLong(1);
+            }
         }
     }
 
