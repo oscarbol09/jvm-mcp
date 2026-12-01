@@ -87,6 +87,14 @@ class ActuatorClientTest {
         assertThat(paths).containsExactly(expectedPath, expectedPath);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/actuator", "/actuator/"})
+    void readsHealthFromActuatorBase(String suffix) {
+        ActuatorClient scoped =
+                new ActuatorClient("http://127.0.0.1:" + port + suffix, ActuatorAuth.NONE);
+        assertThat(scoped.getHealth()).contains("UP");
+    }
+
     @Test
     void testFetchEndpointPreservesServletContextPath() {
         server.removeContext("/actuator/health");
