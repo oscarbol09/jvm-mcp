@@ -593,6 +593,21 @@ class ActuatorClientTest {
     }
 
     @Test
+    void testFetchEndpointRejectsFragments() {
+        assertThatThrownBy(() -> client.fetchEndpoint("/actuator/health#x"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("SSRF Protection: URI fragments not permitted");
+
+        assertThatThrownBy(() -> client.fetchEndpoint("actuator/health#section"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("SSRF Protection: URI fragments not permitted");
+
+        assertThatThrownBy(() -> client.fetchEndpoint("#x"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("SSRF Protection: URI fragments not permitted");
+    }
+
+    @Test
     void testSSRFProtectionRejectsUserInfoQueryAndFragment() {
         assertThatThrownBy(
                         () ->
