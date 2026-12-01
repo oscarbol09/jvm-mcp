@@ -675,7 +675,9 @@ public class PostgresSchemaReader implements AutoCloseable {
         if (query == null) return null;
         // Redact literals in password statements, then every credential pattern the other
         // tool outputs are scrubbed for (bearer and basic tokens, API keys, JWTs, JDBC URLs).
-        String sanitized = query.replaceAll("(?i)(password\\s*(?:=|with)\\s*)'[^']*'", "$1'***'");
+        String sanitized =
+                query.replaceAll(
+                        "(?i)(password\\s*(?:=\\s*)?|identified\\s+by\\s*)'[^']*'", "$1'***'");
         return SensitiveDataRedactor.redact(sanitized);
     }
 }
