@@ -253,6 +253,10 @@ public class ActuatorClient {
             throw new IllegalArgumentException(
                     "SSRF Protection: Absolute URIs are not permitted in endpoint paths");
         }
+        if (relativeUri.getRawFragment() != null) {
+            throw new IllegalArgumentException(
+                    "SSRF Protection: URI fragments not permitted in endpoint path");
+        }
         String decodedPath = relativeUri.getPath();
         if (decodedPath == null || decodedPath.contains("..") || decodedPath.contains("\\")) {
             throw new IllegalArgumentException(
