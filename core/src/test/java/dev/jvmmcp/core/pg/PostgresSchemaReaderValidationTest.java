@@ -246,6 +246,26 @@ class PostgresSchemaReaderValidationTest {
                 .isEqualTo(plain);
         org.assertj.core.api.Assertions.assertThat(PostgresSchemaReader.sanitizeQuery(null))
                 .isNull();
+
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER USER alice WITH PASSWORD 'supersecret'"))
+                .contains("PASSWORD '***'")
+                .doesNotContain("supersecret");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery("CREATE ROLE bob PASSWORD 'topsecret'"))
+                .contains("PASSWORD '***'")
+                .doesNotContain("topsecret");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER ROLE dev WITH ENCRYPTED PASSWORD 'mysecret'"))
+                .contains("PASSWORD '***'")
+                .doesNotContain("mysecret");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "CREATE USER app IDENTIFIED BY 'legacy-secret'"))
+                .contains("IDENTIFIED BY '***'")
+                .doesNotContain("legacy-secret");
     }
 
     @ParameterizedTest
