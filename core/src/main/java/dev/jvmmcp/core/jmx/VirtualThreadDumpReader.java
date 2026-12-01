@@ -257,12 +257,13 @@ public class VirtualThreadDumpReader {
     }
 
     private boolean isVirtualThread(Long tid, Map<?, ?> threadMap, Set<Long> platformThreadIds) {
-        if (platformThreadIds != null && !platformThreadIds.isEmpty()) {
-            return !platformThreadIds.contains(tid);
+        if (platformThreadIds != null && platformThreadIds.contains(tid)) {
+            return false;
         }
-        // Fallback when platformThreadIds is unavailable: inspect root stack frames
+        // A TID missing from platformThreadIds is not enough: platform threads started between
+        // getAllThreadIds() and the dump are missing too. Require a VirtualThread root frame.
         Object stackObj = threadMap.get("stack");
-        if (stackObj instanceof List<?> stackList && !stackList.isEmpty()) {
+        if (stackObj instanceof List<?> stackList) {
             for (Object frame : stackList) {
                 if (frame != null && frame.toString().contains("java.lang.VirtualThread.run")) {
                     return true;
