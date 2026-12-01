@@ -3,7 +3,10 @@ package dev.jvmmcp.core.util;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -304,6 +307,45 @@ class SensitiveDataRedactorTest {
         assertThat(sanitizedInner.get("dbUrl"))
                 .isEqualTo("jdbc:postgresql://appuser:***@localhost:5432/appdb");
         assertThat(sanitizedInner.get("normalKey")).isEqualTo("harmlessValue");
+    }
+
+    @Test
+    @DisplayName("Recursively redacts immutable sets without changing their input")
+    void testRedactDeepWithNestedSet() {
+        Set<Object> input =
+                Set.of(
+                        "password=secretOne",
+                        "harmless",
+                        Map.of("password", "secretTwo", "name", "db"));
+        Map<?, ?> result =
+                (Map<?, ?>) SensitiveDataRedactor.redactDeep(Map.of("items", List.of(input)));
+        Object sanitized = ((List<?>) result.get("items")).get(0);
+
+        assertThat(sanitized).isInstanceOf(Set.class).isNotSameAs(input);
+        assertThat(sanitized)
+                .isEqualTo(
+                        Set.of(
+                                "password=***",
+                                "harmless",
+                                Map.of("password", "***", "name", "db")));
+        assertThat(input)
+                .containsExactlyInAnyOrder(
+                        "password=secretOne",
+                        "harmless",
+                        Map.of("password", "secretTwo", "name", "db"));
+    }
+
+    @Test
+    @DisplayName("Preserves set encounter order and collapses redacted collisions")
+    void testRedactDeepWithSetCollisions() {
+        Set<String> input =
+                new LinkedHashSet<>(List.of("first", "password=one", "password=two", "last"));
+
+        Object sanitized = SensitiveDataRedactor.redactDeep(input);
+
+        assertThat(sanitized).isInstanceOf(Set.class);
+        assertThat(new java.util.ArrayList<>((Set<?>) sanitized))
+                .isEqualTo(List.of("first", "password=***", "last"));
     }
 
     @Test

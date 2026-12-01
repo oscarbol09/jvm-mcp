@@ -229,7 +229,8 @@ public final class SensitiveDataRedactor {
     }
 
     /**
-     * Recursively traverses and sanitizes nested data structures (Maps, Lists, Strings, Arrays).
+     * Recursively traverses and sanitizes nested data structures (Maps, Lists, Sets, Strings,
+     * Arrays). Set elements that become equal after redaction collapse into one element.
      *
      * @param obj arbitrary object
      * @return deep-sanitized clone of the object
@@ -269,6 +270,16 @@ public final class SensitiveDataRedactor {
             java.util.List<Object> copy = new java.util.ArrayList<>(list.size());
 
             for (Object item : list) {
+                copy.add(redactDeep(item));
+            }
+
+            return copy;
+        }
+
+        if (obj instanceof java.util.Set<?> set) {
+            java.util.Set<Object> copy = new java.util.LinkedHashSet<>(set.size());
+
+            for (Object item : set) {
                 copy.add(redactDeep(item));
             }
 

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -565,7 +566,14 @@ class ToolRegistryTest {
                                                                                     List.of(
                                                                                             "Bearer secretTokenXYZ",
                                                                                             "normal-header")))),
-                                            "extraInfo", Map.of("api_key", "sk-1234567890abcdef")));
+                                            "extraInfo", Map.of("api_key", "sk-1234567890abcdef"),
+                                            "nestedSet",
+                                                    Set.of(
+                                                            Map.of(
+                                                                    "password",
+                                                                    "setSecret",
+                                                                    "name",
+                                                                    "db"))));
             registry.register(handler);
 
             Map<String, Object> result = registry.execute("nested_tool", Map.of());
@@ -584,6 +592,8 @@ class ToolRegistryTest {
 
             Map<?, ?> extraInfo = (Map<?, ?>) result.get("extraInfo");
             assertThat(extraInfo.get("api_key")).isEqualTo("***");
+            assertThat(result.get("nestedSet"))
+                    .isEqualTo(Set.of(Map.of("password", "***", "name", "db")));
         }
     }
 
