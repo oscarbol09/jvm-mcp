@@ -249,6 +249,10 @@ public class ActuatorProbe {
             return List.of(base);
         }
 
+        if (base.endsWith("/actuator")) {
+            return List.of(base + "/beans");
+        }
+
         return List.of(base + "/actuator/beans", base + "/beans");
     }
 
