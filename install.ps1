@@ -167,11 +167,13 @@ try {
 
     # 5. Update User PATH
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $pathParts = if ($userPath) { $userPath -split ';' } else { @() }
+    $pathParts = if ($userPath) { $userPath -split ';' | Where-Object { $_ -and $_.Trim() } } else { @() }
     if ($pathParts -notcontains $InstallDir) {
-        $newUserPath = if ($userPath) { "$userPath;$InstallDir" } else { $InstallDir }
+        $cleanUserPath = ($pathParts -join ';')
+        $newUserPath = if ($cleanUserPath) { "$cleanUserPath;$InstallDir" } else { $InstallDir }
         [Environment]::SetEnvironmentVariable("Path", $newUserPath, "User")
-        $env:Path = "$env:Path;$InstallDir"
+        $cleanSessionPath = ($env:Path -split ';' | Where-Object { $_ -and $_.Trim() }) -join ';'
+        $env:Path = if ($cleanSessionPath) { "$cleanSessionPath;$InstallDir" } else { $InstallDir }
         Write-Host "Added $InstallDir to User PATH." -ForegroundColor Green
     }
 
