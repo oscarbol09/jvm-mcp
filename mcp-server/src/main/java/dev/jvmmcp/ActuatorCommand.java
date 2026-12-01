@@ -2,6 +2,7 @@ package dev.jvmmcp;
 
 import dev.jvmmcp.core.spring.ActuatorAuth;
 import dev.jvmmcp.core.spring.ActuatorClient;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 import picocli.CommandLine.Command;
@@ -105,7 +106,7 @@ public class ActuatorCommand implements Callable<Integer> {
                 result = client.getStartup();
             } else if ("metrics".equalsIgnoreCase(endpoint)) {
                 result = client.getMetrics();
-            } else if (endpoint.toLowerCase().startsWith("metrics/")) {
+            } else if (endpoint.toLowerCase(Locale.ROOT).startsWith("metrics/")) {
                 String metricName = endpoint.substring("metrics/".length());
                 if (metricName.contains(",")) {
                     java.util.List<String> metricList =

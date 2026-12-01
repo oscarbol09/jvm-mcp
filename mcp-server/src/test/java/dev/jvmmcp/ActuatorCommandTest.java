@@ -12,6 +12,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
@@ -196,6 +197,27 @@ class ActuatorCommandTest {
             assertThat(exitCode).isZero();
             assertThat(out.toString()).contains("\"name\":\"jvm.memory.used\"");
         } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
+    @DisplayName("actuator command routes an upper-case metrics/ endpoint under a Turkish locale")
+    void shouldQuerySingleMetricUpperCaseInTurkishLocale() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        Locale originalLocale = Locale.getDefault();
+        try {
+            System.setOut(new PrintStream(out));
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            CommandLine cmd = new CommandLine(new JvmMcp());
+            int exitCode =
+                    cmd.execute("actuator", "--url", serverBaseUrl, "METRICS/jvm.memory.used");
+
+            assertThat(exitCode).isZero();
+            assertThat(out.toString()).contains("\"name\":\"jvm.memory.used\"");
+        } finally {
+            Locale.setDefault(originalLocale);
             System.setOut(originalOut);
         }
     }
