@@ -526,7 +526,7 @@ public class PostgresSchemaReader implements AutoCloseable {
                 schemaname = ?
                 AND seq_scan > 100 AND seq_tup_read > 10000
                 AND (idx_scan IS NULL OR seq_scan > idx_scan)
-                AND pg_relation_size(relid) >= ?
+                AND pg_table_size(relid) >= ?
             ORDER BY
                 seq_tup_read DESC
             LIMIT 20
