@@ -2,10 +2,14 @@ package dev.jvmmcp.core.spring;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class GlobMatcherTest {
 
@@ -30,6 +34,43 @@ class GlobMatcherTest {
     @DisplayName("GlobMatcher should match patterns case-insensitively with glob wildcards")
     void shouldMatchGlobPatterns(String text, String pattern, boolean expected) {
         assertThat(GlobMatcher.matches(text, pattern)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @MethodSource("multilinePatterns")
+    @DisplayName("Glob wildcards match across line breaks while preserving literal matching")
+    void shouldMatchMultilinePatterns(String text, String pattern, boolean expected) {
+        assertThat(GlobMatcher.matches(text, pattern)).isEqualTo(expected);
+        assertThat(GlobMatcher.compileGlob(pattern).matcher(text).matches()).isEqualTo(expected);
+    }
+
+    static Stream<Arguments> multilinePatterns() {
+        return Stream.of(
+                Arguments.of("first\nsecond", "*second", true),
+                Arguments.of("header\nerror: timeout\nfooter", "*timeout*", true),
+                Arguments.of("FIRST\nSECOND", "first*second", true),
+                Arguments.of("first\nsecond", "first***second", true),
+                Arguments.of("first\nsecond", "*", true),
+                Arguments.of("first\r\nsecond", "first*second", true),
+                Arguments.of("first\r\nsecond", "first??second", true),
+                Arguments.of("first\r\nsecond", "first?second", false),
+                Arguments.of("first\nsecond", "first??second", false),
+                Arguments.of("first\nsecond", "*missing*", false),
+                Arguments.of("first\nsecond", "first", false),
+                Arguments.of("first\nsecond", "second", false),
+                Arguments.of("[first]\n(second)", "[first]*(second)", true),
+                Arguments.of("firstsecond", "first*second", true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\n", "\r", "\u0085", "\u2028", "\u2029"})
+    @DisplayName("Both glob wildcards consume every Java regex line terminator")
+    void shouldMatchLineTerminators(String lineTerminator) {
+        String text = "first" + lineTerminator + "second";
+        for (String pattern : new String[] {"first*second", "first?second"}) {
+            assertThat(GlobMatcher.matches(text, pattern)).isTrue();
+            assertThat(GlobMatcher.compileGlob(pattern).matcher(text).matches()).isTrue();
+        }
     }
 
     @Test
