@@ -79,7 +79,9 @@ class HeapHistogramReaderTest {
         for (Exception failure :
                 new Exception[] {
                     new IllegalAccessException("blocked"),
-                    new java.lang.reflect.InaccessibleObjectException("blocked")
+                    new java.lang.reflect.InaccessibleObjectException("blocked"),
+                    new java.lang.reflect.InvocationTargetException(
+                            new java.io.IOException("command failed"))
                 }) {
             HeapHistogramReader reader = spy(new HeapHistogramReader());
             FakeVirtualMachine vm = new FakeVirtualMachine();
@@ -92,21 +94,47 @@ class HeapHistogramReaderTest {
     }
 
     @Test
-    void shouldPropagateCommandAndParsingFailuresWithoutRetrying() throws Exception {
-        for (Exception failure :
-                new Exception[] {
-                    new java.lang.reflect.InvocationTargetException(
-                            new java.io.IOException("command failed")),
-                    new InterruptedException("cancelled")
-                }) {
-            HeapHistogramReader reader = spy(new HeapHistogramReader());
-            FakeVirtualMachine vm = new FakeVirtualMachine();
-            MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
-            doThrow(failure).when(reader).readHistogram(vm, 123L, 2, false);
-            assertThatThrownBy(() -> reader.readHistogram(vm, mbsc, 123L, 2, false))
-                    .isSameAs(failure);
-            verifyNoInteractions(mbsc);
-        }
+    void shouldFallBackToJmxWhenExecuteJCmdInvocationFails() throws Exception {
+        ThrowingVirtualMachine vm = new ThrowingVirtualMachine(new java.io.IOException("rejected"));
+        MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
+        when(mbsc.invoke(any(ObjectName.class), eq("gcClassHistogram"), any(), any()))
+                .thenReturn(SAMPLE_HISTOGRAM);
+
+        HeapHistogram histogram = new HeapHistogramReader().readHistogram(vm, mbsc, 123L, 2, true);
+
+        assertThat(histogram.topClasses()).hasSize(2);
+        assertThat(histogram.liveOnly()).isTrue();
+        verify(mbsc)
+                .invoke(
+                        eq(new ObjectName("com.sun.management:type=DiagnosticCommand")),
+                        eq("gcClassHistogram"),
+                        any(),
+                        eq(new String[] {String[].class.getName()}));
+    }
+
+    @Test
+    void shouldPropagateInterruptedExceptionWithoutFallingBackToJmx() throws Exception {
+        HeapHistogramReader reader = spy(new HeapHistogramReader());
+        FakeVirtualMachine vm = new FakeVirtualMachine();
+        MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
+        InterruptedException failure = new InterruptedException("cancelled");
+        doThrow(failure).when(reader).readHistogram(vm, 123L, 2, false);
+        assertThatThrownBy(() -> reader.readHistogram(vm, mbsc, 123L, 2, false)).isSameAs(failure);
+        verifyNoInteractions(mbsc);
+    }
+
+    @Test
+    void shouldUnwrapInterruptedCauseFromInvocationTargetException() throws Exception {
+        ThrowingVirtualMachine vm =
+                new ThrowingVirtualMachine(new InterruptedException("attach interrupted"));
+        MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
+
+        assertThatThrownBy(() -> new HeapHistogramReader().readHistogram(vm, mbsc, 123L, 2, false))
+                .isInstanceOf(InterruptedException.class)
+                .hasMessageContaining("attach interrupted");
+        verifyNoInteractions(mbsc);
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        Thread.interrupted();
     }
 
     @Test
@@ -334,7 +362,7 @@ class HeapHistogramReaderTest {
 
         private String lastCommand;
 
-        public InputStream executeJCmd(String cmd) {
+        public InputStream executeJCmd(String cmd) throws Exception {
             lastCommand = cmd;
             return new ByteArrayInputStream(SAMPLE_HISTOGRAM.getBytes(StandardCharsets.UTF_8));
         }
@@ -367,6 +395,20 @@ class HeapHistogramReaderTest {
         @Override
         public String startLocalManagementAgent() {
             return null;
+        }
+    }
+
+    /** {@code executeJCmd} present but throws, wrapping into {@code InvocationTargetException}. */
+    public static class ThrowingVirtualMachine extends FakeVirtualMachine {
+        private final Exception failure;
+
+        protected ThrowingVirtualMachine(Exception failure) {
+            this.failure = failure;
+        }
+
+        @Override
+        public InputStream executeJCmd(String cmd) throws Exception {
+            throw failure;
         }
     }
 
