@@ -672,7 +672,9 @@ class ThreadMXBeanClientTest {
             when(mockBean.isThreadCpuTimeSupported()).thenReturn(true);
             when(mockBean.isThreadCpuTimeEnabled()).thenReturn(false, true);
             when(mockBean.getAllThreadIds()).thenReturn(threadIds);
-            when(mockBean.getThreadInfo(threadIds, 10)).thenReturn(threadInfos);
+            long[] topIds = {workerThreadId};
+            when(mockBean.getThreadInfo(topIds, 10))
+                    .thenReturn(new java.lang.management.ThreadInfo[] {threadInfos[1]});
             when(mockBean.getThreadCpuTime(currentThreadId)).thenReturn(50_000_000L);
             when(mockBean.getThreadCpuTime(workerThreadId)).thenReturn(250_000_000L);
             when(mockBean.getThreadUserTime(currentThreadId)).thenReturn(40_000_000L);
@@ -688,6 +690,14 @@ class ThreadMXBeanClientTest {
                                                 org.mockito.ArgumentMatchers.eq(
                                                         java.lang.management.ThreadMXBean.class)))
                         .thenReturn(mockBean);
+                mfStatic.when(
+                                () ->
+                                        ManagementFactory.newPlatformMXBeanProxy(
+                                                any(),
+                                                anyString(),
+                                                org.mockito.ArgumentMatchers.eq(
+                                                        com.sun.management.ThreadMXBean.class)))
+                        .thenThrow(new IllegalArgumentException("Standard thread MXBean only"));
 
                 List<dev.jvmmcp.core.model.ThreadDetail> topThreads =
                         new ThreadMXBeanClient(connectionManager.getMBeanServerConnection(), null)
@@ -701,10 +711,75 @@ class ThreadMXBeanClientTest {
                 org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(mockBean);
                 inOrder.verify(mockBean).getThreadUserTime(currentThreadId);
                 inOrder.verify(mockBean).getThreadCpuTime(currentThreadId);
+                inOrder.verify(mockBean).getThreadInfo(topIds, 10);
             }
         } finally {
             releaseWorker.countDown();
             worker.join(2_000);
+        }
+    }
+
+    @Test
+    void shouldBatchCpuTimesAndFetchStacksOnlyForSelectedThreads() throws Exception {
+        long currentId = Thread.currentThread().threadId();
+        long exitedId = Long.MAX_VALUE - 1;
+        long unavailableId = Long.MAX_VALUE - 2;
+        long lowCpuId = Long.MAX_VALUE - 3;
+        long[] threadIds = {currentId, unavailableId, exitedId, lowCpuId};
+        long[] topIds = {exitedId, currentId};
+
+        ThreadMXBean standardBean = mock(ThreadMXBean.class);
+        var extendedBean = mock(com.sun.management.ThreadMXBean.class);
+        when(standardBean.isThreadCpuTimeSupported()).thenReturn(true);
+        when(standardBean.isThreadCpuTimeEnabled()).thenReturn(true);
+        when(standardBean.getAllThreadIds()).thenReturn(threadIds);
+        when(extendedBean.getThreadUserTime(threadIds)).thenReturn(new long[] {-1, -1, 80, 1});
+        when(extendedBean.getThreadCpuTime(threadIds)).thenReturn(new long[] {50, -1, 90, 2});
+        when(standardBean.getThreadInfo(topIds, 10))
+                .thenReturn(
+                        new java.lang.management.ThreadInfo[] {
+                            null, ManagementFactory.getThreadMXBean().getThreadInfo(currentId, 10)
+                        });
+
+        try (org.mockito.MockedStatic<ManagementFactory> factory =
+                org.mockito.Mockito.mockStatic(ManagementFactory.class)) {
+            factory.when(
+                            () ->
+                                    ManagementFactory.newPlatformMXBeanProxy(
+                                            any(),
+                                            anyString(),
+                                            org.mockito.ArgumentMatchers.eq(ThreadMXBean.class)))
+                    .thenReturn(standardBean);
+            factory.when(
+                            () ->
+                                    ManagementFactory.newPlatformMXBeanProxy(
+                                            any(),
+                                            anyString(),
+                                            org.mockito.ArgumentMatchers.eq(
+                                                    com.sun.management.ThreadMXBean.class)))
+                    .thenReturn(extendedBean);
+
+            var result = threadClient.getTopCpuThreads(42L, 2);
+
+            assertThat(result)
+                    .singleElement()
+                    .satisfies(
+                            detail -> {
+                                assertThat(detail.threadId()).isEqualTo(currentId);
+                                assertThat(detail.cpuTimeNs()).isEqualTo(50L);
+                                assertThat(detail.userTimeNs()).isNull();
+                                assertThat(detail.stackTrace()).isNotEmpty();
+                            });
+            var calls = org.mockito.Mockito.inOrder(extendedBean, standardBean);
+            calls.verify(extendedBean).getThreadUserTime(threadIds);
+            calls.verify(extendedBean).getThreadCpuTime(threadIds);
+            calls.verify(standardBean).getThreadInfo(topIds, 10);
+            org.mockito.Mockito.verify(standardBean, org.mockito.Mockito.never())
+                    .getThreadInfo(threadIds, 10);
+            org.mockito.Mockito.verify(standardBean, org.mockito.Mockito.never())
+                    .getThreadCpuTime(org.mockito.ArgumentMatchers.anyLong());
+            org.mockito.Mockito.verify(standardBean, org.mockito.Mockito.never())
+                    .getThreadUserTime(org.mockito.ArgumentMatchers.anyLong());
         }
     }
 

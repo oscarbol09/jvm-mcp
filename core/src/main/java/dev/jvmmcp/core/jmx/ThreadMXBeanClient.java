@@ -201,33 +201,68 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
             return List.of();
         }
 
-        // A shallow stack gives the caller useful context without the cost of a full thread dump.
-        ThreadInfo[] threadInfos = threadMXBean.getThreadInfo(threadIds, 10);
-        if (threadInfos == null || threadInfos.length == 0) {
+        BatchCpuTimes batch = readBatchCpuTimes(threadIds);
+        List<ThreadCpuSample> samples = new ArrayList<>(threadIds.length);
+        for (int i = 0; i < threadIds.length; i++) {
+            long id = threadIds[i];
+            Long userTimeNs =
+                    batch == null
+                            ? readThreadCpuTime(threadMXBean, id, true)
+                            : availableCpuTime(batch.userTimeNs()[i]);
+            Long cpuTimeNs =
+                    batch == null
+                            ? readThreadCpuTime(threadMXBean, id, false)
+                            : availableCpuTime(batch.cpuTimeNs()[i]);
+            if (cpuTimeNs != null) {
+                samples.add(new ThreadCpuSample(id, cpuTimeNs, userTimeNs));
+            }
+        }
+        List<ThreadCpuSample> topSamples =
+                samples.stream()
+                        .sorted(Comparator.comparingLong(ThreadCpuSample::cpuTimeNs).reversed())
+                        .limit(limit)
+                        .toList();
+        if (topSamples.isEmpty()) {
             return List.of();
         }
 
-        List<ThreadDetail> cpuThreads = new ArrayList<>();
-        for (ThreadInfo info : threadInfos) {
-            if (info == null) {
-                continue;
-            }
-
-            // Read user time first so the total CPU-time reading is not older than its subset.
-            Long userTimeNs = readThreadCpuTime(threadMXBean, info.getThreadId(), true);
-            Long cpuTimeNs = readThreadCpuTime(threadMXBean, info.getThreadId(), false);
-            if (cpuTimeNs == null) {
-                // A negative MXBean value indicates that timing is unavailable for this thread.
-                continue;
-            }
-
-            cpuThreads.add(ThreadDetail.from(info, cpuTimeNs, userTimeNs));
+        long[] topIds = topSamples.stream().mapToLong(ThreadCpuSample::threadId).toArray();
+        ThreadInfo[] threadInfos = threadMXBean.getThreadInfo(topIds, 10);
+        if (threadInfos == null) {
+            return List.of();
         }
+        List<ThreadDetail> details = new ArrayList<>(threadInfos.length);
+        for (int i = 0; i < threadInfos.length; i++) {
+            ThreadInfo info = threadInfos[i];
+            if (info != null) {
+                ThreadCpuSample sample = topSamples.get(i);
+                details.add(ThreadDetail.from(info, sample.cpuTimeNs(), sample.userTimeNs()));
+            }
+        }
+        return List.copyOf(details);
+    }
 
-        return cpuThreads.stream()
-                .sorted(Comparator.comparing(ThreadDetail::cpuTimeNs).reversed())
-                .limit(limit)
-                .toList();
+    private record BatchCpuTimes(long[] userTimeNs, long[] cpuTimeNs) {}
+
+    private record ThreadCpuSample(long threadId, long cpuTimeNs, Long userTimeNs) {}
+
+    private BatchCpuTimes readBatchCpuTimes(long[] threadIds) throws IOException {
+        try {
+            var extendedBean =
+                    ManagementFactory.newPlatformMXBeanProxy(
+                            mbsc,
+                            ManagementFactory.THREAD_MXBEAN_NAME,
+                            com.sun.management.ThreadMXBean.class);
+            // Sample user time before total CPU time, as in the per-thread path.
+            long[] userTimes = extendedBean.getThreadUserTime(threadIds);
+            long[] cpuTimes = extendedBean.getThreadCpuTime(threadIds);
+            return new BatchCpuTimes(userTimes, cpuTimes);
+        } catch (IllegalArgumentException
+                | SecurityException
+                | UnsupportedOperationException ignored) {
+            // Use the standard per-thread API if the target cannot serve the batch operations.
+            return null;
+        }
     }
 
     private ThreadDetail toThreadDetail(
@@ -264,10 +299,14 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
                     userTime
                             ? threadMXBean.getThreadUserTime(threadId)
                             : threadMXBean.getThreadCpuTime(threadId);
-            return timeNs >= 0 ? timeNs : null;
+            return availableCpuTime(timeNs);
         } catch (SecurityException | UnsupportedOperationException ignored) {
             return null;
         }
+    }
+
+    private static Long availableCpuTime(long timeNs) {
+        return timeNs >= 0 ? timeNs : null;
     }
 
     public DeadlockReport detectDeadlocks() throws IOException {
