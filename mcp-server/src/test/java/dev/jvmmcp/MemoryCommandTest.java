@@ -1,6 +1,9 @@
 package dev.jvmmcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.when;
@@ -10,6 +13,7 @@ import com.sun.tools.attach.VirtualMachineDescriptor;
 import com.sun.tools.attach.spi.AttachProvider;
 import dev.jvmmcp.core.attach.AttachResult;
 import dev.jvmmcp.core.attach.JvmAttachService;
+import dev.jvmmcp.core.jmx.HeapHistogramReader;
 import dev.jvmmcp.core.jmx.MemoryMXBeanClient;
 import dev.jvmmcp.core.model.BufferPoolInfo;
 import dev.jvmmcp.core.model.ClassLoadingInfo;
@@ -481,7 +485,17 @@ class MemoryCommandTest {
 
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         PrintStream originalErr = System.err;
-        try {
+        try (var readers =
+                mockConstruction(
+                        HeapHistogramReader.class,
+                        (reader, context) ->
+                                when(reader.readHistogram(
+                                                any(VirtualMachine.class),
+                                                any(),
+                                                anyLong(),
+                                                anyInt(),
+                                                anyBoolean()))
+                                        .thenThrow(new RuntimeException("jcmd error")))) {
             System.setErr(new PrintStream(err));
             Integer exitCode = command.call();
 
@@ -769,10 +783,22 @@ class MemoryCommandTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         PrintStream originalOut = System.out;
         try (var clients =
-                mockConstruction(
-                        MemoryMXBeanClient.class,
-                        (client, context) ->
-                                when(client.getHeapSummary(anyLong())).thenReturn(summary))) {
+                        mockConstruction(
+                                MemoryMXBeanClient.class,
+                                (client, context) ->
+                                        when(client.getHeapSummary(anyLong()))
+                                                .thenReturn(summary));
+                var readers =
+                        mockConstruction(
+                                HeapHistogramReader.class,
+                                (reader, context) ->
+                                        when(reader.readHistogram(
+                                                        any(VirtualMachine.class),
+                                                        any(),
+                                                        anyLong(),
+                                                        anyInt(),
+                                                        anyBoolean()))
+                                                .thenThrow(new RuntimeException("jcmd error")))) {
             System.setOut(new PrintStream(out));
             Integer exitCode = command.call();
 
