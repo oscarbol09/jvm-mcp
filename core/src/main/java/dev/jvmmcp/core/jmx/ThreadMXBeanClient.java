@@ -17,6 +17,8 @@ import javax.management.MBeanServerConnection;
  */
 public class ThreadMXBeanClient implements ThreadDiagnosticPort {
 
+    private static final int THREAD_INFO_BATCH_SIZE = 500;
+
     private final MBeanServerConnection mbsc;
     private final VirtualThreadDumpReader virtualThreadReader;
 
@@ -62,9 +64,8 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
 
         // Chunking to prevent massive JMX serialization and GC pressure on target JVM
         // Using maxDepth 0 avoids heavy stack trace generation.
-        int chunkSize = 500;
-        for (int i = 0; i < threadIds.length; i += chunkSize) {
-            int end = Math.min(threadIds.length, i + chunkSize);
+        for (int i = 0; i < threadIds.length; i += THREAD_INFO_BATCH_SIZE) {
+            int end = Math.min(threadIds.length, i + THREAD_INFO_BATCH_SIZE);
             long[] chunk = Arrays.copyOfRange(threadIds, i, end);
             ThreadInfo[] chunkInfos = threadMXBean.getThreadInfo(chunk, 0);
 
@@ -339,44 +340,66 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
             threadMXBean.setThreadContentionMonitoringEnabled(true);
         }
 
-        ThreadInfo[] threadInfos = threadMXBean.dumpAllThreads(true, true);
-        if (threadInfos == null) {
+        long[] threadIds = threadMXBean.getAllThreadIds();
+        if (threadIds == null) {
             return List.of();
         }
 
         List<BlockedThreadDetail> blockedList = new ArrayList<>();
-
-        for (ThreadInfo info : threadInfos) {
-            if (info == null || info.getThreadState() != Thread.State.BLOCKED) {
+        for (int i = 0; i < threadIds.length; i += THREAD_INFO_BATCH_SIZE) {
+            int end = Math.min(threadIds.length, i + THREAD_INFO_BATCH_SIZE);
+            long[] chunk = Arrays.copyOfRange(threadIds, i, end);
+            // First read only state/metadata, avoiding full stacks for unrelated threads.
+            ThreadInfo[] summaries = threadMXBean.getThreadInfo(chunk, 0);
+            if (summaries == null) {
                 continue;
             }
-
-            // Without contention monitoring, getBlockedTime() always reports -1
-            long blockedTime = info.getBlockedTime();
-            Long blockedTimeMs = contentionMonitored && blockedTime >= 0 ? blockedTime : null;
-
-            // When a threshold is requested, a thread whose blocked time is unknown
-            // (contention monitoring unsupported or just enabled) cannot be confirmed to
-            // meet it, so it is excluded rather than bypassing the filter.
-            if (thresholdMs > 0 && (blockedTimeMs == null || blockedTimeMs < thresholdMs)) {
+            long[] blockedIds =
+                    Arrays.stream(summaries)
+                            .filter(Objects::nonNull)
+                            .filter(info -> info.getThreadState() == Thread.State.BLOCKED)
+                            .mapToLong(ThreadInfo::getThreadId)
+                            .toArray();
+            if (blockedIds.length == 0) {
                 continue;
             }
+            ThreadInfo[] details = threadMXBean.getThreadInfo(blockedIds, true, true);
+            if (details == null) {
+                continue;
+            }
+            for (ThreadInfo info : details) {
+                // Threads can exit or leave BLOCKED state between the two reads.
+                if (info == null || info.getThreadState() != Thread.State.BLOCKED) {
+                    continue;
+                }
 
-            List<ThreadStackFrame> stackFrames =
-                    Arrays.stream(info.getStackTrace()).map(ThreadStackFrame::from).toList();
+                // Without contention monitoring, getBlockedTime() always reports -1
+                long blockedTime = info.getBlockedTime();
+                Long blockedTimeMs = contentionMonitored && blockedTime >= 0 ? blockedTime : null;
 
-            Long ownerId = info.getLockOwnerId() >= 0 ? info.getLockOwnerId() : null;
+                // When a threshold is requested, a thread whose blocked time is unknown
+                // (contention monitoring unsupported or just enabled) cannot be confirmed to
+                // meet it, so it is excluded rather than bypassing the filter.
+                if (thresholdMs > 0 && (blockedTimeMs == null || blockedTimeMs < thresholdMs)) {
+                    continue;
+                }
 
-            blockedList.add(
-                    new BlockedThreadDetail(
-                            info.getThreadId(),
-                            info.getThreadName(),
-                            blockedTimeMs,
-                            info.getBlockedCount(),
-                            info.getLockName(),
-                            ownerId,
-                            info.getLockOwnerName(),
-                            stackFrames));
+                List<ThreadStackFrame> stackFrames =
+                        Arrays.stream(info.getStackTrace()).map(ThreadStackFrame::from).toList();
+
+                Long ownerId = info.getLockOwnerId() >= 0 ? info.getLockOwnerId() : null;
+
+                blockedList.add(
+                        new BlockedThreadDetail(
+                                info.getThreadId(),
+                                info.getThreadName(),
+                                blockedTimeMs,
+                                info.getBlockedCount(),
+                                info.getLockName(),
+                                ownerId,
+                                info.getLockOwnerName(),
+                                stackFrames));
+            }
         }
 
         return blockedList;

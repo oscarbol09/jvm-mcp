@@ -415,12 +415,12 @@ class ThreadMXBeanClientTest {
 
     @Test
     @DisplayName(
-            "findBlockedThreads returns an empty list and keeps monitoring enabled when the dump is null")
-    void shouldHandleNullBlockedThreadDump() throws Exception {
+            "findBlockedThreads returns an empty list and keeps monitoring enabled when IDs are null")
+    void shouldHandleNullBlockedThreadIds() throws Exception {
         ThreadMXBean mockBean = mock(ThreadMXBean.class);
         when(mockBean.isThreadContentionMonitoringSupported()).thenReturn(true);
         when(mockBean.isThreadContentionMonitoringEnabled()).thenReturn(false);
-        when(mockBean.dumpAllThreads(true, true)).thenReturn(null);
+        when(mockBean.getAllThreadIds()).thenReturn(null);
 
         try (org.mockito.MockedStatic<ManagementFactory> mfStatic =
                 org.mockito.Mockito.mockStatic(ManagementFactory.class)) {
@@ -446,8 +446,7 @@ class ThreadMXBeanClientTest {
                 org.mockito.Mockito.mock(java.lang.management.ThreadMXBean.class);
         org.mockito.Mockito.when(mockBean.isThreadContentionMonitoringSupported()).thenReturn(true);
         org.mockito.Mockito.when(mockBean.isThreadContentionMonitoringEnabled()).thenReturn(false);
-        org.mockito.Mockito.when(mockBean.dumpAllThreads(true, true))
-                .thenReturn(new java.lang.management.ThreadInfo[0]);
+        org.mockito.Mockito.when(mockBean.getAllThreadIds()).thenReturn(new long[0]);
 
         try (org.mockito.MockedStatic<ManagementFactory> mfStatic =
                 org.mockito.Mockito.mockStatic(ManagementFactory.class)) {
@@ -486,7 +485,10 @@ class ThreadMXBeanClientTest {
         org.mockito.Mockito.when(blockedInfo.getLockOwnerName()).thenReturn(null);
         org.mockito.Mockito.when(blockedInfo.getStackTrace())
                 .thenReturn(new java.lang.StackTraceElement[0]);
-        org.mockito.Mockito.when(mockBean.dumpAllThreads(true, true))
+        org.mockito.Mockito.when(mockBean.getAllThreadIds()).thenReturn(new long[] {7});
+        org.mockito.Mockito.when(mockBean.getThreadInfo(new long[] {7}, 0))
+                .thenReturn(new java.lang.management.ThreadInfo[] {blockedInfo});
+        org.mockito.Mockito.when(mockBean.getThreadInfo(new long[] {7}, true, true))
                 .thenReturn(new java.lang.management.ThreadInfo[] {blockedInfo});
 
         try (org.mockito.MockedStatic<ManagementFactory> mfStatic =
@@ -534,7 +536,10 @@ class ThreadMXBeanClientTest {
         org.mockito.Mockito.when(blockedInfo.getLockOwnerName()).thenReturn(null);
         org.mockito.Mockito.when(blockedInfo.getStackTrace())
                 .thenReturn(new java.lang.StackTraceElement[0]);
-        org.mockito.Mockito.when(mockBean.dumpAllThreads(true, true))
+        org.mockito.Mockito.when(mockBean.getAllThreadIds()).thenReturn(new long[] {7});
+        org.mockito.Mockito.when(mockBean.getThreadInfo(new long[] {7}, 0))
+                .thenReturn(new java.lang.management.ThreadInfo[] {blockedInfo});
+        org.mockito.Mockito.when(mockBean.getThreadInfo(new long[] {7}, true, true))
                 .thenReturn(new java.lang.management.ThreadInfo[] {blockedInfo});
 
         try (org.mockito.MockedStatic<ManagementFactory> mfStatic =
