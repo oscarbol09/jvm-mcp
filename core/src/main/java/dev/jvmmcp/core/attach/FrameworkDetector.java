@@ -48,10 +48,13 @@ public final class FrameworkDetector {
             try {
                 Path p = Path.of(jarPath);
                 if (!p.isAbsolute()) {
-                    if (targetWorkingDirectory == null) {
-                        return Framework.PLAIN_JAVA;
-                    }
-                    p = targetWorkingDirectory.resolve(p).normalize();
+                    // The inspector's directory is a best-effort fallback when the target's
+                    // working directory cannot be discovered (for example, on Windows/macOS).
+                    Path baseDirectory =
+                            targetWorkingDirectory != null
+                                    ? targetWorkingDirectory
+                                    : Path.of("").toAbsolutePath();
+                    p = baseDirectory.resolve(p).normalize();
                 }
                 if (Files.isRegularFile(p)) {
                     try (JarFile jar = new JarFile(p.toFile())) {
