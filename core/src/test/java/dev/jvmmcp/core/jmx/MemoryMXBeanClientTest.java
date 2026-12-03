@@ -291,6 +291,7 @@ class MemoryMXBeanClientTest {
 
         assertThat(metaspacePressure.level()).isEqualTo(MemoryPressureLevel.CRITICAL);
         assertThat(metaspacePressure.heapUsageRatio()).isEqualTo(0.2);
+        assertThat(metaspacePressure.metaspaceUsageRatio()).isEqualTo(0.96);
         assertThat(metaspacePressure.recommendation()).contains("Metaspace");
 
         MemoryPoolInfo unboundedMetaspace = pool("Metaspace", usage(99, 100, -1));
@@ -304,6 +305,7 @@ class MemoryMXBeanClientTest {
 
         assertThat(classSpacePressure.level()).isEqualTo(MemoryPressureLevel.CRITICAL);
         assertThat(classSpacePressure.heapUsageRatio()).isEqualTo(0.2);
+        assertThat(classSpacePressure.metaspaceUsageRatio()).isEqualTo(0.96);
         assertThat(classSpacePressure.recommendation()).contains("Metaspace/Class Space");
     }
 

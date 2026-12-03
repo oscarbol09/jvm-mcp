@@ -281,6 +281,10 @@ jvm-mcp actuator --url "http://localhost:8080" metrics
 jvm-mcp serve [--attach <pid>] [--actuator <url>]
 ```
 
+The memory pressure summary reports heap and Metaspace/Class Space utilization
+separately. The pressure level follows the most saturated bounded pool, so a
+critical Metaspace reading remains visible even when heap utilization is low.
+
 When using `--json` with `jvm-mcp memory --histogram`, the output produces a
 structured JSON document containing both the `summary` and the `histogram`.
 The histogram includes a `liveOnly` field describing which object population was
