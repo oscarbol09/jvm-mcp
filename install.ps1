@@ -30,6 +30,38 @@ if ($Help) {
 $Repo = "oscarbol09/jvm-mcp"
 $ExeName = "jvm-mcp.exe"
 
+function Get-NormalizedPathEntry {
+    param([string]$PathEntry)
+
+    if ([string]::IsNullOrWhiteSpace($PathEntry)) {
+        return $null
+    }
+
+    $trimmedPath = $PathEntry.Trim()
+    try {
+        $normalizedPath = [System.IO.Path]::GetFullPath($trimmedPath)
+    } catch {
+        $normalizedPath = $trimmedPath
+    }
+
+    $root = [System.IO.Path]::GetPathRoot($normalizedPath)
+    if ($root -and $normalizedPath.Length -gt $root.Length) {
+        return $normalizedPath.TrimEnd([char[]]@('\', '/'))
+    }
+    return $normalizedPath
+}
+
+function Test-PathEntryMatch {
+    param([string]$PathEntry, [string]$ExpectedPath)
+
+    $normalizedEntry = Get-NormalizedPathEntry $PathEntry
+    $normalizedExpected = Get-NormalizedPathEntry $ExpectedPath
+    if (-not $normalizedEntry -or -not $normalizedExpected) {
+        return $false
+    }
+    return [System.StringComparer]::OrdinalIgnoreCase.Equals($normalizedEntry, $normalizedExpected)
+}
+
 if ($Uninstall) {
     Write-Host "Uninstalling JVM-MCP..." -ForegroundColor Yellow
     if (Test-Path $InstallDir) {
@@ -38,11 +70,17 @@ if ($Uninstall) {
     }
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if ($userPath) {
-        $paths = $userPath -split ';' | Where-Object { $_ -and $_ -ne $InstallDir }
+        $paths = @($userPath -split ';' | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_) -and -not (Test-PathEntryMatch $_ $InstallDir)
+        })
         $newPath = $paths -join ';'
         [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
         Write-Host "Cleaned User PATH environment variable." -ForegroundColor Green
     }
+    $sessionPaths = @($env:Path -split ';' | Where-Object {
+        -not [string]::IsNullOrWhiteSpace($_) -and -not (Test-PathEntryMatch $_ $InstallDir)
+    })
+    $env:Path = $sessionPaths -join ';'
     Write-Host "JVM-MCP uninstalled successfully." -ForegroundColor Green
     exit 0
 }
@@ -167,14 +205,25 @@ try {
 
     # 5. Update User PATH
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $pathParts = if ($userPath) { $userPath -split ';' | Where-Object { $_ -and $_.Trim() } } else { @() }
-    if ($pathParts -notcontains $InstallDir) {
-        $cleanUserPath = ($pathParts -join ';')
-        $newUserPath = if ($cleanUserPath) { "$cleanUserPath;$InstallDir" } else { $InstallDir }
+    $pathParts = if ($userPath) {
+        @($userPath -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
+    } else {
+        @()
+    }
+    $alreadyInUserPath = @($pathParts | Where-Object { Test-PathEntryMatch $_ $InstallDir }).Count -gt 0
+    if (-not $alreadyInUserPath) {
+        $pathParts += $InstallDir
+        $newUserPath = $pathParts -join ';'
         [Environment]::SetEnvironmentVariable("Path", $newUserPath, "User")
-        $cleanSessionPath = ($env:Path -split ';' | Where-Object { $_ -and $_.Trim() }) -join ';'
-        $env:Path = if ($cleanSessionPath) { "$cleanSessionPath;$InstallDir" } else { $InstallDir }
         Write-Host "Added $InstallDir to User PATH." -ForegroundColor Green
+    }
+    $sessionPaths = @($env:Path -split ';' | Where-Object {
+        -not [string]::IsNullOrWhiteSpace($_)
+    } | ForEach-Object { $_.Trim() })
+    $alreadyInSessionPath = @($sessionPaths | Where-Object { Test-PathEntryMatch $_ $InstallDir }).Count -gt 0
+    if (-not $alreadyInSessionPath) {
+        $sessionPaths += $InstallDir
+        $env:Path = $sessionPaths -join ';'
     }
 
     Write-Host "`nJVM-MCP installed successfully!" -ForegroundColor Green

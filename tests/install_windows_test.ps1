@@ -42,6 +42,38 @@ function Assert-Condition {
     }
 }
 
+function Test-PathNormalizationHelpers {
+    param([string]$ScriptPath, [string]$InstallDir)
+
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+        $ScriptPath,
+        [ref]$tokens,
+        [ref]$parseErrors
+    )
+    Assert-Condition ($parseErrors.Count -eq 0) "$ScriptPath has PowerShell parse errors: $parseErrors"
+
+    foreach ($functionName in @("Get-NormalizedPathEntry", "Test-PathEntryMatch")) {
+        $functionAst = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq $functionName
+        }, $true)
+        Assert-Condition ($null -ne $functionAst) "$ScriptPath is missing $functionName."
+        . ([scriptblock]::Create($functionAst.Extent.Text))
+    }
+
+    $trailingSeparatorPath = $InstallDir + "\"
+    $caseVariantPath = $InstallDir.ToUpperInvariant()
+    Assert-Condition (Test-PathEntryMatch $trailingSeparatorPath $InstallDir) "$ScriptPath did not normalize a trailing separator."
+    Assert-Condition (Test-PathEntryMatch $caseVariantPath $InstallDir) "$ScriptPath did not compare Windows paths case-insensitively."
+    Assert-Condition (-not (Test-PathEntryMatch (Split-Path $InstallDir -Parent) $InstallDir)) "$ScriptPath matched a different directory."
+
+    $rootPath = [System.IO.Path]::GetPathRoot($InstallDir)
+    Assert-Condition ((Get-NormalizedPathEntry $rootPath) -eq $rootPath) "$ScriptPath changed a filesystem root while normalizing."
+}
+
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("jvm-mcp-installer-test-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
 
@@ -57,23 +89,40 @@ try {
     Assert-Condition ($unsupportedResult.ExitCode -ne 0) "install.ps1 accepted an unsupported architecture."
     Assert-Condition ($unsupportedResult.Output -match "Unsupported processor architecture") "Architecture failure did not explain the unsupported platform."
 
-    $installDir = Join-Path $tempRoot "installed application"
-    New-Item -ItemType Directory -Path $installDir | Out-Null
-    Set-Content -LiteralPath (Join-Path $installDir "sentinel.txt") -Value "test fixture"
-
-    $previousUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
     $preservedPath = Join-Path $tempRoot "preserve-this-path"
-    [Environment]::SetEnvironmentVariable("Path", "$preservedPath;$installDir", "User")
-    try {
-        $uninstallResult = Invoke-PowerShellScript `
-            -ScriptPath $UninstallScript `
-            -ScriptArguments @("-InstallDir", $installDir)
-        Assert-Condition ($uninstallResult.ExitCode -eq 0) "uninstall.ps1 failed: $($uninstallResult.Output)"
-        Assert-Condition (-not (Test-Path -LiteralPath $installDir)) "uninstall.ps1 left the installation directory behind."
-        $actualUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-        Assert-Condition ($actualUserPath -eq $preservedPath) "uninstall.ps1 did not preserve unrelated User PATH entries."
-    } finally {
-        [Environment]::SetEnvironmentVariable("Path", $previousUserPath, "User")
+    $normalizationTarget = Join-Path $tempRoot "path-normalization-target"
+    foreach ($scriptPath in @($InstallScript, $UninstallScript)) {
+        Test-PathNormalizationHelpers -ScriptPath $scriptPath -InstallDir $normalizationTarget
+    }
+
+    foreach ($scriptPath in @($InstallScript, $UninstallScript)) {
+        $scriptName = [System.IO.Path]::GetFileName($scriptPath)
+        $installDir = Join-Path $tempRoot ("installed-" + $scriptName)
+        New-Item -ItemType Directory -Path $installDir | Out-Null
+        Set-Content -LiteralPath (Join-Path $installDir "sentinel.txt") -Value "test fixture"
+
+        $previousUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+        $trailingSeparatorPath = $installDir + "\"
+        $caseVariantPath = $installDir.ToUpperInvariant()
+        [Environment]::SetEnvironmentVariable(
+            "Path",
+            "$preservedPath;$trailingSeparatorPath;$caseVariantPath",
+            "User"
+        )
+        try {
+            if ($scriptPath -eq $InstallScript) {
+                $arguments = @("-Uninstall", "-InstallDir", $installDir)
+            } else {
+                $arguments = @("-InstallDir", $installDir)
+            }
+            $uninstallResult = Invoke-PowerShellScript -ScriptPath $scriptPath -ScriptArguments $arguments
+            Assert-Condition ($uninstallResult.ExitCode -eq 0) "$scriptName failed: $($uninstallResult.Output)"
+            Assert-Condition (-not (Test-Path -LiteralPath $installDir)) "$scriptName left the installation directory behind."
+            $actualUserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+            Assert-Condition ($actualUserPath -eq $preservedPath) "$scriptName did not preserve unrelated User PATH entries."
+        } finally {
+            [Environment]::SetEnvironmentVariable("Path", $previousUserPath, "User")
+        }
     }
 
     Write-Host "Windows installer and uninstaller checks passed."
