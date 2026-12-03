@@ -43,8 +43,13 @@ public class DoctorCommand implements Callable<Integer> {
         checkContainerEnvironment(System.out);
 
         String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        String osArch = System.getProperty("os.arch", "");
         if (osName.contains("linux")) {
             checkLinuxPtraceScope(System.out);
+        } else if (osName.contains("mac") || osName.contains("darwin")) {
+            if (osArch.equalsIgnoreCase("x86_64")) {
+                checkMacRosettaTranslation(osArch, isRunningUnderRosetta(), System.out);
+            }
         }
         System.out.println();
 
@@ -156,6 +161,34 @@ public class DoctorCommand implements Callable<Integer> {
             } catch (Exception ignored) {
                 // Ignore if permission denied reading procfs
             }
+        }
+    }
+
+    static void checkMacRosettaTranslation(
+            String osArch, boolean runningUnderRosetta, java.io.PrintStream out) {
+        if (osArch == null || !osArch.equalsIgnoreCase("x86_64") || !runningUnderRosetta) {
+            return;
+        }
+        out.println(
+                "[!] Running an x86_64 JVM under Rosetta 2 translation on macOS."
+                        + " Cross-architecture Attach API cannot inspect native ARM64 Java processes."
+                        + " Resolution: Install and use a native aarch64 JDK for full compatibility.");
+    }
+
+    private static boolean isRunningUnderRosetta() {
+        try {
+            Process process = new ProcessBuilder("sysctl", "-n", "sysctl.proc_translated")
+                    .redirectErrorStream(true)
+                    .start();
+            if (!process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                return false;
+            }
+            return process.exitValue() == 0
+                    && "1".equals(new String(process.getInputStream().readAllBytes()).trim());
+        } catch (Exception ignored) {
+            // The sysctl key is unavailable on Intel Macs and other non-Rosetta systems.
+            return false;
         }
     }
 }
