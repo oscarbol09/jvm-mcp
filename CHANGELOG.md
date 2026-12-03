@@ -10,7 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Turkish-locale regression test for `DoctorCommand.checkJvmVendor`** (#350, #383): Added `shouldCheckJvmVendorInTurkishLocale` in `DoctorCommandTest` to verify IBM/OpenJ9 detection under `tr-TR`.
 
+### Changed
+- **GitHub Pages Actions dependency updates** (#396): Bumped `actions/configure-pages` to `v6.0.0`, `actions/upload-pages-artifact` to `v5.0.0`, and `actions/deploy-pages` to `v5.0.1` with immutable commit SHAs in `.github/workflows/pages.yml`.
+- **Maven, Spotless, and PostgreSQL JDBC driver updates** (#395): Bumped `org.postgresql:postgresql` to `42.7.15`, `spotless-maven-plugin` to `3.12.0`, and Apache Maven Wrapper distribution to `3.10.2`.
+
 ### Fixed
+- **Batched CPU-time reads and bounded stacks in `getTopCpuThreads`** (#369, #398): Added `com.sun.management.ThreadMXBean` batch reads (`getThreadUserTime`/`getThreadCpuTime`) with per-thread fallback and delayed `getThreadInfo(..., 10)` stack collection to only the top `limit` threads.
+- **Bounded shallow scan in `findBlockedThreads`** (#344, #397): Replaced `dumpAllThreads(true, true)` in `ThreadMXBeanClient.findBlockedThreads` with 500-thread `getThreadInfo(chunk, 0)` batches, requesting full lock/stack details only for `BLOCKED` candidates and rechecking thread state on the second read.
+- **Virtual-thread classification in `VirtualThreadDumpReader`** (#358, #393): Required a `java.lang.VirtualThread.run` stack frame for threads absent from `platformThreadIds` so newly spawned platform threads are not misclassified as virtual threads.
 - **Bounded symlink resolution in Linux/macOS launcher** (#356, #390): Added a 25-iteration loop guard (`LOOP_COUNT`) in `.github/workflows/release.yml`'s embedded bash launcher so circular symbolic links exit non-zero with a clear error message to stderr instead of spinning indefinitely.
 - **TOAST-aware minimum size filter in `findMissingIndexes`** (#336, #392): Replaced `pg_relation_size(relid)` with `pg_table_size(relid)` in `PostgresSchemaReader.findMissingIndexes` so TOAST storage counts toward `minTableSizeBytes`, aligning with `getTables`.
 - **URI fragment rejection in `ActuatorClient.fetchEndpoint`** (#343, #391): Rejected non-null `relativeUri.getRawFragment()` upfront in `ActuatorClient.fetchEndpoint` with an `IllegalArgumentException`, matching `normalizeBaseUrl` and `ActuatorProbe.validateUrl`.
