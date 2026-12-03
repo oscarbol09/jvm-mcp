@@ -77,6 +77,10 @@ jobs:
       - name: Test generated release manifests
         if: matrix.os == 'ubuntu-latest'
         run: python3 tests/release_manifest_test.py -v
+      - name: Test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/install_windows_test.ps1
 
       - name: Cache Docker image for Postgres
         if: matrix.os == 'ubuntu-latest'
