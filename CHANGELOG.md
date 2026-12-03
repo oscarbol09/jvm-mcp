@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Rosetta 2 translation check in `DoctorCommand`** (#380, #403): Added macOS `x86_64` `sysctl.proc_translated` detection in `DoctorCommand` with regression tests in `DoctorCommandTest` to warn users running an Intel JDK under Rosetta 2 to switch to a native `arm64` JDK.
 - **Turkish-locale regression test for `DoctorCommand.checkJvmVendor`** (#350, #383): Added `shouldCheckJvmVendorInTurkishLocale` in `DoctorCommandTest` to verify IBM/OpenJ9 detection under `tr-TR`.
 
 ### Changed
@@ -15,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Maven, Spotless, and PostgreSQL JDBC driver updates** (#395): Bumped `org.postgresql:postgresql` to `42.7.15`, `spotless-maven-plugin` to `3.12.0`, and Apache Maven Wrapper distribution to `3.10.2`.
 
 ### Fixed
+- **Metaspace pressure reporting in `MemoryPressure`** (#376, #401): Added `metaspaceUsageRatio` alongside `heapUsageRatio` (preserving the 5-arg `MemoryPressure` constructor for backward compatibility) and updated `MemoryMXBeanClient` and `MemoryCommand` output.
+- **Homebrew placeholder checksum validation before release** (#341, #400): Added a `REPLACE_WITH_` sha256 guard in `.github/workflows/release.yml` and manifest regression tests in `tests/release_manifest_test.py` executed in CI.
+- **Relative framework JAR detection without `--target-cwd`** (#349, #399): Updated `FrameworkDetector` to resolve relative JAR paths against the current working directory when `targetWorkingDirectory` is `null` while preserving explicit working-directory precedence.
 - **Batched CPU-time reads and bounded stacks in `getTopCpuThreads`** (#369, #398): Added `com.sun.management.ThreadMXBean` batch reads (`getThreadUserTime`/`getThreadCpuTime`) with per-thread fallback and delayed `getThreadInfo(..., 10)` stack collection to only the top `limit` threads.
 - **Bounded shallow scan in `findBlockedThreads`** (#344, #397): Replaced `dumpAllThreads(true, true)` in `ThreadMXBeanClient.findBlockedThreads` with 500-thread `getThreadInfo(chunk, 0)` batches, requesting full lock/stack details only for `BLOCKED` candidates and rechecking thread state on the second read.
 - **Virtual-thread classification in `VirtualThreadDumpReader`** (#358, #393): Required a `java.lang.VirtualThread.run` stack frame for threads absent from `platformThreadIds` so newly spawned platform threads are not misclassified as virtual threads.
