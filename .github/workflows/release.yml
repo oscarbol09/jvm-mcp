@@ -265,6 +265,12 @@ jobs:
           echo "Generated artifacts/jvm-mcp.rb:"
           cat artifacts/jvm-mcp.rb
 
+          # Inspect checksum declarations, not the template's explanatory placeholder comment.
+          if grep -Eq '^[[:space:]]*sha256[[:space:]]+"REPLACE_WITH_' artifacts/jvm-mcp.rb; then
+            echo "Error: Homebrew formula still contains REPLACE_WITH_ placeholders" >&2
+            exit 1
+          fi
+
           sed -i "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" scoop/jvm-mcp.json
           # Rewrite the pinned download URL too. The leading digit keeps this off the autoupdate
           # template, whose URL carries the "$version" placeholder instead of a literal tag.
