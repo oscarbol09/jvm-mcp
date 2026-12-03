@@ -242,6 +242,30 @@ class DoctorCommandTest {
     }
 
     @Test
+    @DisplayName("checkMacRosettaTranslation warns for an x86_64 JVM running under Rosetta")
+    void shouldWarnForX86JvmUnderRosetta() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        DoctorCommand.checkMacRosettaTranslation("x86_64", true, new PrintStream(out));
+
+        assertThat(out.toString())
+                .contains("Running an x86_64 JVM under Rosetta 2 translation on macOS")
+                .contains("cannot inspect native ARM64 Java processes")
+                .contains("native aarch64 JDK");
+    }
+
+    @Test
+    @DisplayName("checkMacRosettaTranslation stays silent without a translated x86_64 JVM")
+    void shouldStaySilentWithoutRosettaTranslation() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream ps = new PrintStream(out);
+
+        DoctorCommand.checkMacRosettaTranslation("aarch64", true, ps);
+        DoctorCommand.checkMacRosettaTranslation("x86_64", false, ps);
+
+        assertThat(out.toString()).isEmpty();
+    }
+
+    @Test
     @DisplayName(
             "doctor should report a clean diagnostic (not crash) when the jdk.attach module is"
                     + " missing")
