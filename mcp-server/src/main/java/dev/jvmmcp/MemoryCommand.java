@@ -166,9 +166,10 @@ public class MemoryCommand implements Callable<Integer> {
                     }
                     System.out.printf(
                             Locale.ROOT,
-                            "Pressure Status: %s (Ratio: %.1f%%)%n",
+                            "Pressure Status: %s (Heap: %.1f%%, Metaspace/Class Space: %.1f%%)%n",
                             summary.pressure().level(),
-                            summary.pressure().heapUsageRatio() * 100.0);
+                            summary.pressure().heapUsageRatio() * 100.0,
+                            summary.pressure().metaspaceUsageRatio() * 100.0);
                     System.out.printf(
                             Locale.ROOT,
                             "Recommendation : %s%n",

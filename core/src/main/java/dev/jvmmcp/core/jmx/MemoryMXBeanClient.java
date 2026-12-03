@@ -200,6 +200,7 @@ public class MemoryMXBeanClient implements MemoryDiagnosticPort {
         return new MemoryPressure(
                 level,
                 Math.round(heapRatio * 100.0) / 100.0,
+                Math.round(maxMetaspaceRatio * 100.0) / 100.0,
                 totalGcTime,
                 totalGcCount,
                 recommendation);

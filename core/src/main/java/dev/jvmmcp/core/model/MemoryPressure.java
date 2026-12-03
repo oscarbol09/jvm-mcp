@@ -6,6 +6,22 @@ package dev.jvmmcp.core.model;
 public record MemoryPressure(
         MemoryPressureLevel level,
         double heapUsageRatio,
+        double metaspaceUsageRatio,
         long totalGcTimeMs,
         long totalGcCount,
-        String recommendation) {}
+        String recommendation) {
+
+    /**
+     * Creates a pressure reading when only heap usage is available.
+     *
+     * <p>Kept for source compatibility with callers that construct this model directly.
+     */
+    public MemoryPressure(
+            MemoryPressureLevel level,
+            double heapUsageRatio,
+            long totalGcTimeMs,
+            long totalGcCount,
+            String recommendation) {
+        this(level, heapUsageRatio, 0.0, totalGcTimeMs, totalGcCount, recommendation);
+    }
+}

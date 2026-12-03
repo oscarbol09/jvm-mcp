@@ -214,6 +214,7 @@ class MemoryCommandTest {
             assertThat(output).contains("Heap Usage");
             assertThat(output).contains("Non-Heap Usage");
             assertThat(output).contains("Pressure Status");
+            assertThat(output).contains("Heap:").contains("Metaspace/Class Space:");
             assertThat(output).contains("Recommendation");
             assertThat(output).contains("-".repeat(80));
             assertThat(output).contains("MEMORY POOLS");
@@ -282,7 +283,7 @@ class MemoryCommandTest {
             assertThat(nonHeapLine).doesNotContain("256.00");
 
             // Unbounded pool (Metaspace): same contract in the MAX (MB) column.
-            String metaspaceLine = lineContaining(output, "Metaspace");
+            String metaspaceLine = lineContaining(output, "Metaspace ");
             assertThat(metaspaceLine).containsIgnoringCase("unbounded");
             assertThat(metaspaceLine).doesNotContain("128.00");
 
