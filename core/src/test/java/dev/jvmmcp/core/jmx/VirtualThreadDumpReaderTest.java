@@ -276,6 +276,56 @@ class VirtualThreadDumpReaderTest {
     }
 
     @Test
+    @DisplayName("parseVirtualThreads ignores platform threads started after getAllThreadIds")
+    void shouldNotClassifyNewlySpawnedPlatformThreadAsVirtual() {
+        VirtualThreadDumpReader reader =
+                new VirtualThreadDumpReader(mock(MBeanServerConnection.class));
+
+        Map<String, Object> dumpJson =
+                Map.of(
+                        "threadDump",
+                        Map.of(
+                                "threadContainers",
+                                List.of(
+                                        Map.of(
+                                                "container",
+                                                "<root>",
+                                                "threads",
+                                                List.of(
+                                                        Map.of(
+                                                                "tid",
+                                                                "1",
+                                                                "name",
+                                                                "main",
+                                                                "stack",
+                                                                List.of(
+                                                                        "pkg.Main.main(Main.java:10)")),
+                                                        Map.of(
+                                                                "tid",
+                                                                "50",
+                                                                "name",
+                                                                "new-platform",
+                                                                "stack",
+                                                                List.of(
+                                                                        "pkg.Task.run(Task.java:5)")),
+                                                        Map.of(
+                                                                "tid",
+                                                                "99",
+                                                                "name",
+                                                                "vt",
+                                                                "stack",
+                                                                List.of(
+                                                                        "pkg.Worker.work(Worker.java:20)",
+                                                                        VIRTUAL_THREAD_FRAME)))))));
+
+        Set<Long> platformIds = Set.of(1L);
+        List<ThreadDetail> threads = reader.parseVirtualThreads(dumpJson, platformIds);
+        assertThat(threads).extracting(ThreadDetail::threadId).containsExactly(99L);
+        assertThat(reader.parseVirtualThreadSummary(dumpJson, platformIds).totalCount())
+                .isEqualTo(1);
+    }
+
+    @Test
     @DisplayName(
             "parseVirtualThreadSummary identifies virtual threads by stack trace fallback when platform IDs are empty")
     void shouldFallbackToStackInspectionWhenPlatformIdsAreEmpty() {
