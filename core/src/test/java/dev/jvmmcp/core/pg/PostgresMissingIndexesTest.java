@@ -119,6 +119,50 @@ public class PostgresMissingIndexesTest {
     }
 
     @Test
+    void excludesNearlyEqualScanCountsOnHighTrafficTables() throws Exception {
+        addTable(1, "public", "balanced", MIB, 500001, 10000000, 500000L);
+        addTable(2, "public", "index_heavy", MIB, 500000, 10000000, 500001L);
+
+        assertThat(reader.findMissingIndexes("public").candidates()).isEmpty();
+    }
+
+    @Test
+    void requiresSequentialScansToExceedTwiceTheIndexScans() throws Exception {
+        addTable(1, "public", "below_ratio", MIB, 199, 30000, 100L);
+        addTable(2, "public", "at_ratio", MIB, 200, 40000, 100L);
+        addTable(3, "public", "above_ratio", MIB, 201, 20000, 100L);
+
+        assertThat(reader.findMissingIndexes("public").candidates())
+                .extracting(PostgresModels.MissingIndexCandidate::tableName)
+                .containsExactly("above_ratio");
+    }
+
+    @Test
+    void comparesLargeScanCountsWithoutOverflow() throws Exception {
+        addTable(1, "public", "above_ratio", MIB, Long.MAX_VALUE, 20000, Long.MAX_VALUE / 2);
+        addTable(2, "public", "below_ratio", MIB, Long.MAX_VALUE, 30000, Long.MAX_VALUE / 2 + 1);
+        addTable(3, "public", "balanced", MIB, Long.MAX_VALUE, 40000, Long.MAX_VALUE);
+
+        assertThat(reader.findMissingIndexes("public").candidates())
+                .extracting(PostgresModels.MissingIndexCandidate::tableName)
+                .containsExactly("above_ratio");
+    }
+
+    @Test
+    void preservesScanAndTupleMinimumsWithoutIndexScans() throws Exception {
+        addTable(1, "public", "null_index_scans", MIB, 101, 10001, null);
+        addTable(2, "public", "zero_index_scans", MIB, 101, 10002, 0L);
+        addTable(3, "public", "null_too_few_scans", MIB, 100, 20000, null);
+        addTable(4, "public", "zero_too_few_scans", MIB, 100, 20000, 0L);
+        addTable(5, "public", "null_too_few_tuples", MIB, 101, 10000, null);
+        addTable(6, "public", "zero_too_few_tuples", MIB, 101, 10000, 0L);
+
+        assertThat(reader.findMissingIndexes("public").candidates())
+                .extracting(PostgresModels.MissingIndexCandidate::tableName)
+                .containsExactly("zero_index_scans", "null_index_scans");
+    }
+
+    @Test
     void appliesCustomThresholdToTheRequestedSchema() throws Exception {
         addTable(1, "custom", "below", 5 * MIB - 1, 101, 20000, 0L);
         addTable(2, "custom", "boundary", 5 * MIB, 101, 20000, 0L);
