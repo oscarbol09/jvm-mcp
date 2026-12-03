@@ -177,9 +177,10 @@ public class DoctorCommand implements Callable<Integer> {
 
     private static boolean isRunningUnderRosetta() {
         try {
-            Process process = new ProcessBuilder("sysctl", "-n", "sysctl.proc_translated")
-                    .redirectErrorStream(true)
-                    .start();
+            Process process =
+                    new ProcessBuilder("sysctl", "-n", "sysctl.proc_translated")
+                            .redirectErrorStream(true)
+                            .start();
             if (!process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 return false;
