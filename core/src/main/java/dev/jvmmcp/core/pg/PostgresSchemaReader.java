@@ -503,8 +503,10 @@ public class PostgresSchemaReader implements AutoCloseable {
     }
 
     /**
-     * Finds scan-heavy tables at least {@code minTableSizeBytes} bytes in size. Use zero to disable
-     * the table-size filter.
+     * Finds tables with more than 100 sequential scans and 10,000 tuples read, where sequential
+     * scans exceed twice the index scans (or index scan statistics are absent). Tables must be at
+     * least {@code minTableSizeBytes} bytes, including TOAST storage but excluding indexes. Use
+     * zero to disable the table-size filter.
      */
     public MissingIndexAnalysis findMissingIndexes(String schemaName, long minTableSizeBytes)
             throws SQLException {
@@ -525,7 +527,7 @@ public class PostgresSchemaReader implements AutoCloseable {
             WHERE
                 schemaname = ?
                 AND seq_scan > 100 AND seq_tup_read > 10000
-                AND (idx_scan IS NULL OR seq_scan > idx_scan)
+                AND (idx_scan IS NULL OR seq_scan::numeric > 2 * idx_scan::numeric)
                 AND pg_table_size(relid) >= ?
             ORDER BY
                 seq_tup_read DESC

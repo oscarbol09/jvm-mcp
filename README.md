@@ -369,7 +369,11 @@ When Spring bean discovery fails (e.g. Spring Boot JMX MBeans are disabled and A
 
 When pools are available, `pools` contains the existing per-pool metrics and `note` is `null`.
 
-Missing-index analysis defaults to a minimum table size of 1 MiB (1,048,576 bytes).
+Missing-index analysis flags tables with more than 100 sequential scans and 10,000 tuples
+read when sequential scans exceed twice the index scans, or index scan statistics are absent.
+These are heuristic candidates for investigation, not proof that an index is missing.
+Table size includes TOAST storage but excludes indexes, and defaults to a minimum of
+1 MiB (1,048,576 bytes).
 Set `minTableSizeMb` to `0` to include smaller tables, or choose a higher whole-number
 threshold to filter them out. The CLI exposes the same setting:
 
