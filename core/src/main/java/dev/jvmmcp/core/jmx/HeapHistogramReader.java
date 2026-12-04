@@ -34,9 +34,10 @@ public class HeapHistogramReader {
     }
 
     /**
-     * Reads through Attach when available, falling back to JMX if executeJCmd is missing or
-     * inaccessible. A null VM uses JMX directly for self-inspection. Command execution and parsing
-     * failures propagate without retrying. The caller retains ownership of both connections.
+     * Reads through Attach when available, falling back to JMX if executeJCmd is missing,
+     * inaccessible, or rejected by the target JVM ({@code InvocationTargetException}). A null VM
+     * uses JMX directly for self-inspection. Parsing failures and interrupts propagate without
+     * retrying. The caller retains ownership of both connections.
      */
     public HeapHistogram readHistogram(
             VirtualMachine vm, MBeanServerConnection mbsc, long pid, int topN, boolean liveOnly)
@@ -48,6 +49,14 @@ public class HeapHistogramReader {
                     | IllegalAccessException
                     | java.lang.reflect.InaccessibleObjectException e) {
                 // HotSpot-specific executeJCmd may be unavailable or blocked by module access.
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                // Reflective invoke wraps target failures; unwrap interrupts, otherwise fall back.
+                Throwable cause = e.getCause();
+                if (cause instanceof InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+                // executeJCmd present but rejected by the target JVM — try JMX DiagnosticCommand.
             }
         }
         return readHistogram(mbsc, pid, topN, liveOnly);
