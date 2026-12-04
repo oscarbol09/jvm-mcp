@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Windows installer regression suite in CI** (#342, #402): Added `tests/install_windows_test.ps1` covering installer help output, unsupported architecture rejection, path normalization, and uninstall cleanup, executed in `.github/workflows/ci.yml` on `windows-latest`.
 - **Rosetta 2 translation check in `DoctorCommand`** (#380, #403): Added macOS `x86_64` `sysctl.proc_translated` detection in `DoctorCommand` with regression tests in `DoctorCommandTest` to warn users running an Intel JDK under Rosetta 2 to switch to a native `arm64` JDK.
 - **Turkish-locale regression test for `DoctorCommand.checkJvmVendor`** (#350, #383): Added `shouldCheckJvmVendorInTurkishLocale` in `DoctorCommandTest` to verify IBM/OpenJ9 detection under `tr-TR`.
 
@@ -16,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Maven, Spotless, and PostgreSQL JDBC driver updates** (#395): Bumped `org.postgresql:postgresql` to `42.7.15`, `spotless-maven-plugin` to `3.12.0`, and Apache Maven Wrapper distribution to `3.10.2`.
 
 ### Fixed
+- **InvocationTargetException fallback in `HeapHistogramReader`** (#347, #394): Caught `InvocationTargetException` in `HeapHistogramReader.readHistogram` to fall back to the JMX `DiagnosticCommand` MBean while unwrapping and propagating `InterruptedException`.
+- **Windows installer PATH normalization and session cleanup** (#338, #402): Normalized trailing separators and case-insensitive Windows path matching in `install.ps1` and `uninstall.ps1`, preventing duplicate `User` PATH entries and clearing matching entries from `$env:Path` on uninstall.
+- **PostgreSQL missing-index heuristic ratio threshold** (#176, #404): Updated `PostgresSchemaReader.findMissingIndexes` to require `seq_scan::numeric > 2 * idx_scan::numeric` so balanced high-traffic tables are not flagged and large scan counts avoid `bigint` overflow.
 - **Metaspace pressure reporting in `MemoryPressure`** (#376, #401): Added `metaspaceUsageRatio` alongside `heapUsageRatio` (preserving the 5-arg `MemoryPressure` constructor for backward compatibility) and updated `MemoryMXBeanClient` and `MemoryCommand` output.
 - **Homebrew placeholder checksum validation before release** (#341, #400): Added a `REPLACE_WITH_` sha256 guard in `.github/workflows/release.yml` and manifest regression tests in `tests/release_manifest_test.py` executed in CI.
 - **Relative framework JAR detection without `--target-cwd`** (#349, #399): Updated `FrameworkDetector` to resolve relative JAR paths against the current working directory when `targetWorkingDirectory` is `null` while preserving explicit working-directory precedence.
