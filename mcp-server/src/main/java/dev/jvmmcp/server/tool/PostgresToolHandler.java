@@ -18,6 +18,8 @@ public class PostgresToolHandler implements ToolHandler {
         PostgresSchemaReader create(String url, String user, String password) throws Exception;
     }
 
+    private static final long MAX_MIN_TABLE_SIZE_MB = Long.MAX_VALUE / (1024L * 1024L);
+
     private final SchemaReaderFactory readerFactory;
     private final Function<String, String> envProvider;
 
@@ -44,118 +46,147 @@ public class PostgresToolHandler implements ToolHandler {
     public List<Map<String, Object>> toolDefinitions() {
         return List.of(
                 Map.of(
-                        "name", "inspect_pg_schema",
+                        "name",
+                        "inspect_pg_schema",
+                        "title",
+                        "Inspect PostgreSQL Schema",
+                        "annotations",
+                        Map.of("readOnlyHint", true, "openWorldHint", true),
                         "description",
-                                "Inspects PostgreSQL schema, tables, indexes, and foreign keys",
+                        "Inspects PostgreSQL schema, tables, indexes, and foreign keys",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
+                                        "user",
                                                 Map.of(
-                                                        "user",
-                                                                Map.of(
-                                                                        "type", "string",
-                                                                        "description",
-                                                                                "Database username (default: PGUSER, then PG_USER)"),
-                                                        "password",
-                                                                Map.of(
-                                                                        "type", "string",
-                                                                        "description",
-                                                                                "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
-                                                        "url",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "string",
-                                                                        "description",
-                                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
-                                                        "schema",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "string",
-                                                                        "description",
-                                                                        "Target schema (default: public)")),
-                                        "required", List.of("url"))),
+                                                        "type", "string",
+                                                        "description",
+                                                                "Database username (default: PGUSER, then PG_USER)"),
+                                        "password",
+                                                Map.of(
+                                                        "type", "string",
+                                                        "description",
+                                                                "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
+                                        "url",
+                                                Map.of(
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
+                                        "schema",
+                                                Map.of(
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "Target schema (default: public)")),
+                                "required",
+                                List.of("url"))),
                 Map.of(
-                        "name", "find_missing_indexes",
+                        "name",
+                        "find_missing_indexes",
+                        "title",
+                        "Find Missing Indexes",
+                        "annotations",
+                        Map.of("readOnlyHint", true, "openWorldHint", true),
                         "description",
-                                "Finds missing indexes by analyzing seq_scan and idx_scan metrics",
+                        "Finds missing indexes by analyzing seq_scan and idx_scan metrics",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
+                                        "user",
                                                 Map.of(
-                                                        "user",
-                                                                Map.of(
-                                                                        "type", "string",
-                                                                        "description",
-                                                                                "Database username (default: PGUSER, then PG_USER)"),
-                                                        "password",
-                                                                Map.of(
-                                                                        "type", "string",
-                                                                        "description",
-                                                                                "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
-                                                        "url",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "string",
-                                                                        "description",
-                                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
-                                                        "schema",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "string",
-                                                                        "description",
-                                                                        "Target schema (default: public)"),
-                                                        "minTableSizeMb",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "integer",
-                                                                        "minimum",
-                                                                        0,
-                                                                        "default",
-                                                                        1,
-                                                                        "description",
-                                                                        "Minimum table size in MiB (default: 1, 0 disables the size filter)")),
-                                        "required", List.of("url"))),
+                                                        "type", "string",
+                                                        "description",
+                                                                "Database username (default: PGUSER, then PG_USER)"),
+                                        "password",
+                                                Map.of(
+                                                        "type", "string",
+                                                        "description",
+                                                                "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
+                                        "url",
+                                                Map.of(
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
+                                        "schema",
+                                                Map.of(
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "Target schema (default: public)"),
+                                        "minTableSizeMb",
+                                                Map.of(
+                                                        "maximum",
+                                                        MAX_MIN_TABLE_SIZE_MB,
+                                                        "type",
+                                                        "integer",
+                                                        "minimum",
+                                                        0,
+                                                        "default",
+                                                        1,
+                                                        "description",
+                                                        "Minimum table size in MiB (default: 1, 0 disables the size filter)")),
+                                "required",
+                                List.of("url"))),
                 Map.of(
-                        "name", "find_slow_queries",
-                        "description", "Finds slow queries using pg_stat_statements",
+                        "name",
+                        "find_slow_queries",
+                        "title",
+                        "Find Slow Queries",
+                        "annotations",
+                        Map.of("readOnlyHint", true, "openWorldHint", true),
+                        "description",
+                        "Finds slow queries using pg_stat_statements",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
+                                        "user",
                                                 Map.of(
-                                                        "user",
-                                                                Map.of(
-                                                                        "type", "string",
-                                                                        "description",
-                                                                                "Database username (default: PGUSER, then PG_USER)"),
-                                                        "password",
-                                                                Map.of(
-                                                                        "type", "string",
-                                                                        "description",
-                                                                                "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
-                                                        "url",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "string",
-                                                                        "description",
-                                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
-                                                        "limit",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "integer",
-                                                                        "minimum",
-                                                                        1,
-                                                                        "maximum",
-                                                                        PostgresSchemaReader
-                                                                                .MAX_SLOW_QUERY_LIMIT,
-                                                                        "default",
-                                                                        PostgresSchemaReader
-                                                                                .DEFAULT_SLOW_QUERY_LIMIT,
-                                                                        "description",
-                                                                        "Maximum number of slow queries to return (default: 20, max: 100)")),
-                                        "required", List.of("url"))));
+                                                        "type", "string",
+                                                        "description",
+                                                                "Database username (default: PGUSER, then PG_USER)"),
+                                        "password",
+                                                Map.of(
+                                                        "type", "string",
+                                                        "description",
+                                                                "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
+                                        "url",
+                                                Map.of(
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
+                                        "limit",
+                                                Map.of(
+                                                        "type",
+                                                        "integer",
+                                                        "minimum",
+                                                        1,
+                                                        "maximum",
+                                                        PostgresSchemaReader.MAX_SLOW_QUERY_LIMIT,
+                                                        "default",
+                                                        PostgresSchemaReader
+                                                                .DEFAULT_SLOW_QUERY_LIMIT,
+                                                        "description",
+                                                        "Maximum number of slow queries to return (default: 20, max: 100)")),
+                                "required",
+                                List.of("url"))));
     }
 
     @Override
@@ -195,7 +226,7 @@ public class PostgresToolHandler implements ToolHandler {
                         wholeNumber = false;
                     }
                     if (minTableSizeMb < 0
-                            || minTableSizeMb > Long.MAX_VALUE / (1024L * 1024L)
+                            || minTableSizeMb > MAX_MIN_TABLE_SIZE_MB
                             || !wholeNumber) {
                         throw new IllegalArgumentException(
                                 "Argument 'minTableSizeMb' must be a non-negative integer that fits in bytes");

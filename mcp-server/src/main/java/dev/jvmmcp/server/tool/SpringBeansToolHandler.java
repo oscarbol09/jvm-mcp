@@ -76,6 +76,24 @@ public class SpringBeansToolHandler implements ToolHandler {
                         : JmxConnectionManager.connectLocal();
     }
 
+    private Map<String, Object> pidSchema() {
+        Map<String, Object> schema =
+                new LinkedHashMap<>(
+                        Map.of(
+                                "type",
+                                "integer",
+                                "minimum",
+                                1,
+                                "maximum",
+                                Long.MAX_VALUE,
+                                "description",
+                                "Target JVM Process ID"));
+        if (defaultPid != null) {
+            schema.put("default", defaultPid);
+        }
+        return schema;
+    }
+
     private List<String> requiredPidArguments() {
         return defaultPid == null ? List.of("pid") : List.of();
     }
@@ -102,83 +120,108 @@ public class SpringBeansToolHandler implements ToolHandler {
     public List<Map<String, Object>> toolDefinitions() {
         return List.of(
                 Map.of(
-                        "name", "list_spring_beans",
+                        "name",
+                        "list_spring_beans",
+                        "title",
+                        "List Spring Beans",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                true,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
                         "description",
-                                "Lists Spring beans with pagination, or summarizes all matching beans by context and package",
+                        "Lists Spring beans with pagination, or summarizes all matching beans by context and package",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "pid",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Target JVM Process ID"),
-                                                        "filter",
-                                                        Map.of(
-                                                                "type",
-                                                                "string",
-                                                                "description",
-                                                                "Optional glob filter (e.g. *Service*)"),
-                                                        "limit",
-                                                        Map.of(
-                                                                "type",
-                                                                "integer",
-                                                                "default",
-                                                                DEFAULT_BEAN_LIMIT,
-                                                                "minimum",
-                                                                1,
-                                                                "maximum",
-                                                                MAX_BEAN_LIMIT,
-                                                                "description",
-                                                                "Maximum number of beans to return"),
-                                                        "offset",
-                                                        Map.of(
-                                                                "type",
-                                                                "integer",
-                                                                "default",
-                                                                0,
-                                                                "minimum",
-                                                                0,
-                                                                "description",
-                                                                "Number of matching beans to skip"),
-                                                        "summary",
-                                                        Map.of(
-                                                                "type",
-                                                                "boolean",
-                                                                "default",
-                                                                false,
-                                                                "description",
-                                                                "Return counts and top 10 packages per context for all matching beans; limit and offset do not affect the summary")),
-                                        "required", requiredPidArguments())),
-                Map.of(
-                        "name", "get_bean_detail",
-                        "description",
-                                "Gets detailed information about a Spring bean; exact case-sensitive name or alias is preferred, with case-insensitive fallback only when unambiguous",
-                        "inputSchema",
-                                Map.of(
-                                        "type",
-                                        "object",
-                                        "properties",
+                                        "pid",
+                                        pidSchema(),
+                                        "filter",
                                         Map.of(
-                                                "pid",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Target JVM Process ID"),
-                                                "beanName",
-                                                        Map.of(
-                                                                "type",
-                                                                "string",
-                                                                "description",
-                                                                "Bean name or alias; case-sensitive exact match is preferred, with case-insensitive fallback only when unambiguous")),
-                                        "required",
-                                        defaultPid == null
-                                                ? List.of("pid", "beanName")
-                                                : List.of("beanName"))));
+                                                "type",
+                                                "string",
+                                                "description",
+                                                "Optional glob filter (e.g. *Service*)"),
+                                        "limit",
+                                        Map.of(
+                                                "type",
+                                                "integer",
+                                                "default",
+                                                DEFAULT_BEAN_LIMIT,
+                                                "minimum",
+                                                1,
+                                                "maximum",
+                                                MAX_BEAN_LIMIT,
+                                                "description",
+                                                "Maximum number of beans to return"),
+                                        "offset",
+                                        Map.of(
+                                                "maximum",
+                                                Integer.MAX_VALUE,
+                                                "type",
+                                                "integer",
+                                                "default",
+                                                0,
+                                                "minimum",
+                                                0,
+                                                "description",
+                                                "Number of matching beans to skip"),
+                                        "summary",
+                                        Map.of(
+                                                "type",
+                                                "boolean",
+                                                "default",
+                                                false,
+                                                "description",
+                                                "Return counts and top 10 packages per context for all matching beans; limit and offset do not affect the summary")),
+                                "required",
+                                requiredPidArguments())),
+                Map.of(
+                        "name",
+                        "get_bean_detail",
+                        "title",
+                        "Get Bean Detail",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                true,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
+                        "description",
+                        "Gets detailed information about a Spring bean; exact case-sensitive name or alias is preferred, with case-insensitive fallback only when unambiguous",
+                        "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
+                                Map.of(
+                                        "pid", pidSchema(),
+                                        "beanName",
+                                                Map.of(
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "Bean name or alias; case-sensitive exact match is preferred, with case-insensitive fallback only when unambiguous")),
+                                "required",
+                                defaultPid == null
+                                        ? List.of("pid", "beanName")
+                                        : List.of("beanName"))));
     }
 
     @Override
