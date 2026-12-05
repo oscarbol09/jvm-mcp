@@ -228,7 +228,12 @@ try {
 
     Write-Host "`nJVM-MCP installed successfully!" -ForegroundColor Green
     Write-Host "Running initial system diagnostic (jvm-mcp doctor)..." -ForegroundColor Cyan
-    & $InstalledExe doctor
+    try {
+        & $InstalledExe doctor
+    } catch {
+        # Non-fatal advisory check
+    }
+    $LASTEXITCODE = 0
 
     Write-Host "`nTo get started, restart your terminal or run: jvm-mcp --help" -ForegroundColor Cyan
 }
