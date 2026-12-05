@@ -62,57 +62,86 @@ public class ActuatorToolHandler implements ToolHandler {
     public List<Map<String, Object>> toolDefinitions() {
         return List.of(
                 Map.of(
-                        "name", "get_actuator_health",
-                        "description", "Fetches Spring Boot Actuator /health endpoint",
-                        "inputSchema",
-                                Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "url",
-                                                        Map.of(
-                                                                "type",
-                                                                "string",
-                                                                "description",
-                                                                "Actuator Base URL (e.g. http://localhost:8080)")),
-                                        "required", requiredUrlArguments())),
-                Map.of(
-                        "name", "get_actuator_metrics",
+                        "name",
+                        "get_actuator_health",
+                        "title",
+                        "Get Actuator Health",
+                        "annotations",
+                        Map.of("readOnlyHint", true, "openWorldHint", true),
                         "description",
-                                "Fetches Spring Boot Actuator /metrics endpoint. Optionally pass metrics to get specific metric(s).",
+                        "Fetches Spring Boot Actuator /health endpoint",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "url",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "string",
-                                                                        "description",
-                                                                        "Actuator Base URL (e.g. http://localhost:8080)"),
-                                                        "metrics",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "string",
-                                                                        "description",
-                                                                        "Optional comma-separated list of metric names (e.g. jvm.memory.used,jvm.threads.live)")),
-                                        "required", requiredUrlArguments())),
+                                        "url",
+                                        Map.of(
+                                                "type",
+                                                "string",
+                                                "description",
+                                                "Actuator Base URL (e.g. http://localhost:8080)")),
+                                "required",
+                                requiredUrlArguments())),
                 Map.of(
-                        "name", "get_actuator_startup",
-                        "description", "Fetches Spring Boot Actuator /startup endpoint",
+                        "name",
+                        "get_actuator_metrics",
+                        "title",
+                        "Get Actuator Metrics",
+                        "annotations",
+                        Map.of("readOnlyHint", true, "openWorldHint", true),
+                        "description",
+                        "Fetches Spring Boot Actuator /metrics endpoint. Optionally pass metrics to get specific metric(s).",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
+                                        "url",
                                                 Map.of(
-                                                        "url",
-                                                        Map.of(
-                                                                "type",
-                                                                "string",
-                                                                "description",
-                                                                "Actuator Base URL (e.g. http://localhost:8080)")),
-                                        "required", requiredUrlArguments())));
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "Actuator Base URL (e.g. http://localhost:8080)"),
+                                        "metrics",
+                                                Map.of(
+                                                        "type",
+                                                        "string",
+                                                        "description",
+                                                        "Optional comma-separated list of metric names (e.g. jvm.memory.used,jvm.threads.live)")),
+                                "required",
+                                requiredUrlArguments())),
+                Map.of(
+                        "name",
+                        "get_actuator_startup",
+                        "title",
+                        "Get Actuator Startup",
+                        "annotations",
+                        Map.of("readOnlyHint", true, "openWorldHint", true),
+                        "description",
+                        "Fetches Spring Boot Actuator /startup endpoint",
+                        "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
+                                Map.of(
+                                        "url",
+                                        Map.of(
+                                                "type",
+                                                "string",
+                                                "description",
+                                                "Actuator Base URL (e.g. http://localhost:8080)")),
+                                "required",
+                                requiredUrlArguments())));
     }
 
     @Override

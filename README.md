@@ -326,20 +326,41 @@ The server exposes 15 diagnostic tools to AI assistants:
 | Tool Name | Description | Arguments |
 | :--- | :--- | :--- |
 | `list_jvms` | Lists running JVMs with PID, display name, and detected framework (Spring Boot, Quarkus, Micronaut). | *None* |
-| `get_memory_summary` | Live heap/non-heap regions, GC pauses, and memory pressure. | `pid` (number) |
-| `get_heap_histogram` | Top class instance counts and memory consumption. Live-only mode triggers a full stop-the-world GC on HotSpot; set `liveOnly=false` to avoid that GC and include unreachable objects. | `pid` (number), `limit` (number, optional), `liveOnly` (boolean, optional, default `true`) |
-| `get_thread_diagnostics` | One JSON object with `summary`, `deadlocks`, and `topCpuThreads`: thread states breakdown, deadlock detection, top CPU consumer ranking, and opt-in virtual threads summary (Java 21+). | `pid` (number), `includeVirtualThreads` (boolean, optional, default `false`), `topCpuLimit` (integer, optional, default 5, max 100) |
-| `get_thread_dump` | Thread dump with lock stack traces; platform-only by default, opt-in virtual-thread details on Java 21+. | `pid` (number), `includeVirtualThreads` (boolean, optional, default `false`) |
-| `get_blocked_threads` | Finds threads currently `BLOCKED` on intrinsic monitor locks, optionally filtering by a non-negative blocked duration threshold. Uses bounded shallow snapshots, fetching full stacks only for blocked candidates. | `pid` (number), `threshold_ms` (number, optional, default `0`) |
-| `list_spring_beans` | Paginated Spring beans by context via JMX/Actuator, with `totalBeans` and `truncated`; `summary` returns per-context counts and top 10 packages instead. | `pid` (number), `filter` (string, optional), `limit` (integer, optional, default 200, max 2000), `offset` (integer, optional, default 0), `summary` (boolean, optional) |
-| `get_bean_detail` | Detailed metadata, autowired dependencies, and scope of a bean. | `pid` (number), `beanName` (string) |
-| `list_hikari_pools` | HikariCP pool metrics, active/idle connections, and leak warnings. Returns a note when no HikariCP MBeans are registered. | `pid` (number) |
+| `get_memory_summary` | Live heap/non-heap regions, GC pauses, and memory pressure. | `pid` (integer, minimum 1) |
+| `get_heap_histogram` | Top class instance counts and memory consumption. Live-only mode triggers a full stop-the-world GC on HotSpot; set `liveOnly=false` to avoid that GC and include unreachable objects. | `pid` (integer, minimum 1), `limit` (integer, optional, default 100, range 1..1000), `liveOnly` (boolean, optional, default `true`) |
+| `get_thread_diagnostics` | One JSON object with `summary`, `deadlocks`, and `topCpuThreads`: thread states breakdown, deadlock detection, top CPU consumer ranking, and opt-in virtual threads summary (Java 21+). | `pid` (integer, minimum 1), `includeVirtualThreads` (boolean, optional, default `false`), `topCpuLimit` (integer, optional, default 5, max 100) |
+| `get_thread_dump` | Thread dump with lock stack traces; platform-only by default, opt-in virtual-thread details on Java 21+. | `pid` (integer, minimum 1), `includeVirtualThreads` (boolean, optional, default `false`) |
+| `get_blocked_threads` | Finds threads currently `BLOCKED` on intrinsic monitor locks, optionally filtering by a non-negative blocked duration threshold. Uses bounded shallow snapshots, fetching full stacks only for blocked candidates. | `pid` (integer, minimum 1), `threshold_ms` (integer, optional, default `0`, minimum 0) |
+| `list_spring_beans` | Paginated Spring beans by context via JMX/Actuator, with `totalBeans` and `truncated`; `summary` returns per-context counts and top 10 packages instead. | `pid` (integer, minimum 1), `filter` (string, optional), `limit` (integer, optional, default 200, max 2000), `offset` (integer, optional, default 0, range 0..2147483647), `summary` (boolean, optional) |
+| `get_bean_detail` | Detailed metadata, autowired dependencies, and scope of a bean. | `pid` (integer, minimum 1), `beanName` (string) |
+| `list_hikari_pools` | HikariCP pool metrics, active/idle connections, and leak warnings. Returns a note when no HikariCP MBeans are registered. | `pid` (integer, minimum 1) |
 | `inspect_pg_schema` | PostgreSQL table schema, columns, row estimates, and foreign keys, including the referenced schema. | `url` (string), `user` / `password` (string, optional), `schema` (string, optional) |
-| `find_missing_indexes` | High sequential scan tables with low index usage via `pg_stat_user_tables`. | `url` (string), `user` / `password` (string, optional), `schema` (string, optional), `minTableSizeMb` (integer, optional) |
-| `find_slow_queries` | Query profiles from `pg_stat_statements`, ranked by cumulative execution time. Reports total, mean, and maximum execution times in milliseconds. | `url` (string), `user` / `password` (string, optional), `limit` (integer, optional) |
+| `find_missing_indexes` | High sequential scan tables with low index usage via `pg_stat_user_tables`. | `url` (string), `user` / `password` (string, optional), `schema` (string, optional), `minTableSizeMb` (integer, optional, default 1, range 0..8796093022207) |
+| `find_slow_queries` | Query profiles from `pg_stat_statements`, ranked by cumulative execution time. Reports total, mean, and maximum execution times in milliseconds. | `url` (string), `user` / `password` (string, optional), `limit` (integer, optional, default 20, range 1..100) |
 | `get_actuator_health` | Recursively parsed Spring Boot `/actuator/health` component status. | `url` (string) |
 | `get_actuator_metrics` | Batch or individual diagnostic metric values from `/actuator/metrics`. | `url` (string), `metrics` (string, optional) |
 | `get_actuator_startup` | Startup timeline and slowest beans from `/actuator/startup`. | `url` (string) |
+
+Every tool publishes a human-readable `title` and an object `inputSchema` with
+`additionalProperties: false`. Integral parameters use `integer` with the runtime
+bounds and defaults; PID and blocked-duration values are capped at `Long.MAX_VALUE`.
+A configured default PID is included in the schema. These schemas guide clients;
+runtime parsing retains numeric-string support and limit clamping, and does not
+reject unknown keys solely because of `additionalProperties: false`.
+
+Tool annotations use `readOnlyHint: true` for `list_jvms`, PostgreSQL inspection,
+and Actuator GET requests. PID-based JVM diagnostics and Spring bean inspection
+use `readOnlyHint: false`, `destructiveHint: false`, and `idempotentHint: false`:
+JMX access may start a management agent, thread diagnostics may enable monitoring,
+and live heap histograms may trigger a full GC. Virtual-thread inspection may also
+create temporary diagnostic files. These conservative hints describe diagnostic
+side effects; they do not imply application-data writes.
+
+`openWorldHint` is true for PostgreSQL, Actuator, and Spring bean inspection (which
+can discover beans over HTTP), and false for JVM diagnostics. Titles and annotations
+are additive metadata extensions to the advertised MCP `2024-11-05` protocol,
+using fields from newer MCP revisions; older clients may ignore them. Annotations
+are hints, not authorization controls or guarantees of side-effect-free execution.
 
 PostgreSQL tools resolve credentials from explicit `user` / `password` arguments first,
 then `PGUSER` / `PGPASSWORD`, then the legacy `PG_USER` / `PG_PASSWORD` aliases.

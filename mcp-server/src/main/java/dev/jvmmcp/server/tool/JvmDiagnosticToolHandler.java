@@ -25,6 +25,10 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
         JmxConnectionManager connect(VirtualMachine vm, long pid) throws Exception;
     }
 
+    private static final int DEFAULT_HISTOGRAM_LIMIT = 100;
+    private static final int DEFAULT_TOP_CPU_LIMIT = 5;
+    private static final int MAX_TOP_CPU_LIMIT = 100;
+
     private final JvmAttachService attachService;
     private final JmxConnector jmxConnector;
     private final Integer defaultPid;
@@ -60,6 +64,24 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                         : JmxConnectionManager.connectLocal();
     }
 
+    private Map<String, Object> pidSchema() {
+        Map<String, Object> schema =
+                new LinkedHashMap<>(
+                        Map.of(
+                                "type",
+                                "integer",
+                                "minimum",
+                                1,
+                                "maximum",
+                                Long.MAX_VALUE,
+                                "description",
+                                "Target JVM Process ID"));
+        if (defaultPid != null) {
+            schema.put("default", defaultPid);
+        }
+        return schema;
+    }
+
     private List<String> requiredPidArguments() {
         return defaultPid == null ? List.of("pid") : List.of();
     }
@@ -92,158 +114,253 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
     public List<Map<String, Object>> toolDefinitions() {
         return List.of(
                 Map.of(
-                        "name", "list_jvms",
-                        "description", "Lists all running Java Virtual Machines on the host",
-                        "inputSchema",
-                                Map.of(
-                                        "type",
-                                        "object",
-                                        "properties",
-                                        Map.of(),
-                                        "required",
-                                        List.of())),
-                Map.of(
-                        "name", "get_memory_summary",
+                        "name",
+                        "list_jvms",
+                        "title",
+                        "List JVMs",
+                        "annotations",
+                        Map.of("readOnlyHint", true, "openWorldHint", false),
                         "description",
-                                "Inspects JVM heap memory, pool regions, GC metrics, and allocation pressure",
+                        "Lists all running Java Virtual Machines on the host",
                         "inputSchema",
-                                Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "pid",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Target JVM Process ID")),
-                                        "required", requiredPidArguments())),
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
+                                Map.of(),
+                                "required",
+                                List.of())),
                 Map.of(
-                        "name", "get_thread_diagnostics",
+                        "name",
+                        "get_memory_summary",
+                        "title",
+                        "Get Memory Summary",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                false,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
                         "description",
-                                "Inspects JVM thread states, detects deadlocks, and reports platform threads ranked by cumulative CPU time when monitoring is available",
+                        "Inspects JVM heap memory, pool regions, GC metrics, and allocation pressure",
                         "inputSchema",
-                                Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "pid",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Target JVM Process ID"),
-                                                        "includeVirtualThreads",
-                                                        Map.of(
-                                                                "type",
-                                                                "boolean",
-                                                                "default",
-                                                                false,
-                                                                "description",
-                                                                "Include virtual-thread counts; may create a large diagnostic dump"),
-                                                        "topCpuLimit",
-                                                        Map.of(
-                                                                "type",
-                                                                "integer",
-                                                                "minimum",
-                                                                1,
-                                                                "maximum",
-                                                                100,
-                                                                "description",
-                                                                "Maximum number of top CPU threads to return (default 5)")),
-                                        "required", requiredPidArguments())),
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
+                                Map.of("pid", pidSchema()),
+                                "required",
+                                requiredPidArguments())),
                 Map.of(
-                        "name", "get_heap_histogram",
+                        "name",
+                        "get_thread_diagnostics",
+                        "title",
+                        "Get Thread Diagnostics",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                false,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
                         "description",
-                                "Retrieves a JVM heap class histogram. On HotSpot, live-only mode (default) triggers a full stop-the-world GC; set liveOnly=false to avoid that GC and include unreachable objects.",
+                        "Inspects JVM thread states, detects deadlocks, and reports platform threads ranked by cumulative CPU time when monitoring is available",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "pid",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "number",
-                                                                        "description",
-                                                                        "Target JVM Process ID"),
-                                                        "limit",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "number",
-                                                                        "description",
-                                                                        "Limit of classes to return (default 100)"),
-                                                        "liveOnly",
-                                                                Map.of(
-                                                                        "type",
-                                                                        "boolean",
-                                                                        "default",
-                                                                        true,
-                                                                        "description",
-                                                                        "Return only live objects; on HotSpot this triggers a full stop-the-world GC. Set false to include unreachable objects without that GC.")),
-                                        "required", requiredPidArguments())),
+                                        "pid",
+                                        pidSchema(),
+                                        "includeVirtualThreads",
+                                        Map.of(
+                                                "type",
+                                                "boolean",
+                                                "default",
+                                                false,
+                                                "description",
+                                                "Include virtual-thread counts; may create a large diagnostic dump"),
+                                        "topCpuLimit",
+                                        Map.of(
+                                                "default",
+                                                DEFAULT_TOP_CPU_LIMIT,
+                                                "type",
+                                                "integer",
+                                                "minimum",
+                                                1,
+                                                "maximum",
+                                                MAX_TOP_CPU_LIMIT,
+                                                "description",
+                                                "Maximum number of top CPU threads to return (default 5)")),
+                                "required",
+                                requiredPidArguments())),
                 Map.of(
-                        "name", "get_thread_dump",
+                        "name",
+                        "get_heap_histogram",
+                        "title",
+                        "Get Heap Histogram",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                false,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
                         "description",
-                                "Retrieves a thread dump from the target JVM; platform-only by default, with opt-in virtual-thread details on Java 21+",
+                        "Retrieves a JVM heap class histogram. On HotSpot, live-only mode (default) triggers a full stop-the-world GC; set liveOnly=false to avoid that GC and include unreachable objects.",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
+                                        "pid", pidSchema(),
+                                        "limit",
                                                 Map.of(
-                                                        "pid",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Target JVM Process ID"),
-                                                        "includeVirtualThreads",
-                                                        Map.of(
-                                                                "type",
-                                                                "boolean",
-                                                                "default",
-                                                                false,
-                                                                "description",
-                                                                "Include virtual-thread details (Java 21+); may create a large diagnostic dump")),
-                                        "required", requiredPidArguments())),
+                                                        "minimum",
+                                                        1,
+                                                        "maximum",
+                                                        HeapHistogramReader.MAX_TOP_N,
+                                                        "default",
+                                                        DEFAULT_HISTOGRAM_LIMIT,
+                                                        "type",
+                                                        "integer",
+                                                        "description",
+                                                        "Limit of classes to return (default 100)"),
+                                        "liveOnly",
+                                                Map.of(
+                                                        "type",
+                                                        "boolean",
+                                                        "default",
+                                                        true,
+                                                        "description",
+                                                        "Return only live objects; on HotSpot this triggers a full stop-the-world GC. Set false to include unreachable objects without that GC.")),
+                                "required",
+                                requiredPidArguments())),
                 Map.of(
-                        "name", "get_blocked_threads",
+                        "name",
+                        "get_thread_dump",
+                        "title",
+                        "Get Thread Dump",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                false,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
                         "description",
-                                "Finds all threads currently BLOCKED on intrinsic monitor locks, optionally filtering by blocked duration threshold.",
+                        "Retrieves a thread dump from the target JVM; platform-only by default, with opt-in virtual-thread details on Java 21+",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "pid",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Target JVM Process ID"),
-                                                        "threshold_ms",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Only return threads blocked longer than this duration in milliseconds (default: 0, returns all blocked threads)")),
-                                        "required", requiredPidArguments())),
+                                        "pid",
+                                        pidSchema(),
+                                        "includeVirtualThreads",
+                                        Map.of(
+                                                "type",
+                                                "boolean",
+                                                "default",
+                                                false,
+                                                "description",
+                                                "Include virtual-thread details (Java 21+); may create a large diagnostic dump")),
+                                "required",
+                                requiredPidArguments())),
                 Map.of(
-                        "name", "list_hikari_pools",
+                        "name",
+                        "get_blocked_threads",
+                        "title",
+                        "Get Blocked Threads",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                false,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
                         "description",
-                                "Lists active HikariCP connection pools, their metrics, and heuristically analyzes their health for starvation or Clock Leaps. Returns a note when no HikariCP MBeans are registered.",
+                        "Finds all threads currently BLOCKED on intrinsic monitor locks, optionally filtering by blocked duration threshold.",
                         "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
                                 Map.of(
-                                        "type", "object",
-                                        "properties",
-                                                Map.of(
-                                                        "pid",
-                                                        Map.of(
-                                                                "type",
-                                                                "number",
-                                                                "description",
-                                                                "Target JVM Process ID")),
-                                        "required", requiredPidArguments())));
+                                        "pid",
+                                        pidSchema(),
+                                        "threshold_ms",
+                                        Map.of(
+                                                "minimum",
+                                                0,
+                                                "maximum",
+                                                Long.MAX_VALUE,
+                                                "default",
+                                                0,
+                                                "type",
+                                                "integer",
+                                                "description",
+                                                "Only return threads blocked longer than this duration in milliseconds (default: 0, returns all blocked threads)")),
+                                "required",
+                                requiredPidArguments())),
+                Map.of(
+                        "name",
+                        "list_hikari_pools",
+                        "title",
+                        "List HikariCP Pools",
+                        "annotations",
+                        Map.of(
+                                "readOnlyHint",
+                                false,
+                                "openWorldHint",
+                                false,
+                                "destructiveHint",
+                                false,
+                                "idempotentHint",
+                                false),
+                        "description",
+                        "Lists active HikariCP connection pools, their metrics, and heuristically analyzes their health for starvation or Clock Leaps. Returns a note when no HikariCP MBeans are registered.",
+                        "inputSchema",
+                        Map.of(
+                                "type",
+                                "object",
+                                "additionalProperties",
+                                false,
+                                "properties",
+                                Map.of("pid", pidSchema()),
+                                "required",
+                                requiredPidArguments())));
     }
 
     @Override
@@ -294,7 +411,13 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                     }
                 } else if ("get_heap_histogram".equals(toolName)) {
                     HeapHistogramReader histoReader = new HeapHistogramReader();
-                    int limit = ToolArgs.getIntArg(args, "limit", 100, 1, 1000);
+                    int limit =
+                            ToolArgs.getIntArg(
+                                    args,
+                                    "limit",
+                                    DEFAULT_HISTOGRAM_LIMIT,
+                                    1,
+                                    HeapHistogramReader.MAX_TOP_N);
                     content.add(
                             Map.of(
                                     "type",
@@ -308,7 +431,13 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                                                     limit,
                                                     liveOnly))));
                 } else if ("get_thread_diagnostics".equals(toolName)) {
-                    int topCpuLimit = ToolArgs.getIntArg(args, "topCpuLimit", 5, 1, 100);
+                    int topCpuLimit =
+                            ToolArgs.getIntArg(
+                                    args,
+                                    "topCpuLimit",
+                                    DEFAULT_TOP_CPU_LIMIT,
+                                    1,
+                                    MAX_TOP_CPU_LIMIT);
                     String javaSpecificationVersion =
                             includeVirtualThreads ? getJavaSpecificationVersion(vm) : null;
                     try (ThreadMXBeanClient threadClient =
