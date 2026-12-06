@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,7 +62,7 @@ class McpTransportTest {
         McpDispatcher dispatcher =
                 new McpDispatcher(registry) {
                     @Override
-                    public Optional<Map<String, Object>> dispatch(String line) {
+                    public Optional<Object> dispatch(String line) {
                         throw new RuntimeException("Unexpected dispatcher fault");
                     }
                 };
@@ -151,5 +150,46 @@ class McpTransportTest {
         int exitCode = transport.start(in, (java.io.OutputStream) isoStream);
         assertThat(exitCode).isZero();
         assertThat(out.toString(StandardCharsets.UTF_8)).contains("\"result\":{}");
+    }
+
+    @Test
+    @DisplayName(
+            "start serializes non-empty JSON-RPC batch arrays and omits notification-only batches")
+    void testBatchTransportHandling() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry, "test-mcp", "1.0.0");
+        McpTransport transport = new McpTransport(dispatcher);
+
+        String input =
+                "[{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}]\n"
+                        + "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},"
+                        + "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"},"
+                        + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\"}]\n";
+        ByteArrayInputStream in = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        int exitCode = transport.start(in, out);
+        assertThat(exitCode).isZero();
+        String[] lines = out.toString(StandardCharsets.UTF_8).trim().split("\\R");
+        assertThat(lines).hasSize(1);
+        assertThat(lines[0])
+                .startsWith("[")
+                .contains("\"id\":1", "\"id\":2", "\"protocolVersion\"");
+    }
+
+    @Test
+    @DisplayName("start rejects non-RFC-8259 control whitespace with -32700 parse error")
+    void testNonJsonWhitespaceReturnsParseError() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry, "test-mcp", "1.0.0");
+        McpTransport transport = new McpTransport(dispatcher);
+
+        ByteArrayInputStream in =
+                new ByteArrayInputStream("\u000B\n".getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        int exitCode = transport.start(in, out);
+        assertThat(exitCode).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8).trim()).contains("-32700");
     }
 }

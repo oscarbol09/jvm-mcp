@@ -127,7 +127,7 @@ class McpTransportRecoveryTest {
             McpDispatcher dispatcher =
                     new McpDispatcher(registry) {
                         @Override
-                        public Optional<Map<String, Object>> dispatch(String line) {
+                        public Optional<Object> dispatch(String line) {
                             throw new IllegalStateException("secret-value");
                         }
                     };
@@ -159,13 +159,15 @@ class McpTransportRecoveryTest {
             McpDispatcher failing =
                     new McpDispatcher(registry) {
                         @Override
-                        public Optional<Map<String, Object>> dispatch(String line) {
+                        public Optional<Object> dispatch(String line) {
                             throw new IllegalStateException();
                         }
                     };
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             new McpTransport(failing).start(input(request), out);
-            Optional<Map<String, Object>> expected = normal.dispatch(request);
+            @SuppressWarnings("unchecked")
+            Optional<Map<String, Object>> expected =
+                    normal.dispatch(request).map(v -> (Map<String, Object>) v);
             if (expected.isEmpty()) {
                 assertThat(frames(out)).isEmpty();
             } else {
@@ -186,7 +188,7 @@ class McpTransportRecoveryTest {
             McpDispatcher dispatcher =
                     new McpDispatcher(registry) {
                         @Override
-                        public Optional<Map<String, Object>> dispatch(String line) {
+                        public Optional<Object> dispatch(String line) {
                             if (line.contains("deep"))
                                 return Optional.of(
                                         Map.of("jsonrpc", "2.0", "id", "deep", "result", payload));
