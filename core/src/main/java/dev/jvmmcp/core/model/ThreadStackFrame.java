@@ -30,23 +30,39 @@ public record ThreadStackFrame(
         if (text == null || text.isBlank()) {
             return new ThreadStackFrame("Unknown", "unknown", null, -1, false);
         }
-        String s = text.trim();
-        int openParen = s.indexOf('(');
-        int slashIdx = s.indexOf('/');
-        if (slashIdx >= 0 && (openParen < 0 || slashIdx < openParen)) {
-            s = s.substring(slashIdx + 1);
-            openParen = s.indexOf('(');
-        }
-        int closeParen = s.lastIndexOf(')');
+        String s = text.trim(); // s = "com.example.OrderService$$Lambda/0x0000000801001234.run(Unknown Source)";
+        int openParen = s.indexOf('('); //openParen = 59
+        
+        int closeParen = s.lastIndexOf(')'); 
         if (openParen < 0 || closeParen <= openParen) {
             return new ThreadStackFrame("Unknown", s, null, -1, false);
         }
-        String classAndMethod = s.substring(0, openParen);
-        int lastDot = classAndMethod.lastIndexOf('.');
+        //from
+       String classAndMethod = s.substring(0, openParen); // com.example.OrderService$$Lambda/0x0000000801001234.run
+
+        // Preserve the hidden-class suffix used by JDK 21+.
+        String hiddenClassSuffix = "";
+        int hiddenClassSlash = classAndMethod.lastIndexOf("/0x");//hiddenClassSlash = 41.
+        if (hiddenClassSlash >= 0) {
+            hiddenClassSuffix = classAndMethod.substring(hiddenClassSlash);//hiddenClassSuffix = "/0x0000000801001234.run"
+            classAndMethod = classAndMethod.substring(0, hiddenClassSlash);//com.example.OrderService$$Lambda
+        }
+
+        // Remove classloader and module prefixes.
+        int prefixSlash = classAndMethod.lastIndexOf('/');
+        if (prefixSlash >= 0) {
+            classAndMethod = classAndMethod.substring(prefixSlash + 1);
+        }
+
+        classAndMethod += hiddenClassSuffix; //com.example.OrderService$$Lambda/0x0000000801001234.run
+        //till
+
+
+        int lastDot = classAndMethod.lastIndexOf('.');//lastDot = 59 .run
         String className = lastDot > 0 ? classAndMethod.substring(0, lastDot) : "Unknown";
-        String methodName =
+        String methodName =                                          //className = "com.example.OrderService$$Lambda/0x0000000801001234"
                 lastDot >= 0 && lastDot < classAndMethod.length() - 1
-                        ? classAndMethod.substring(lastDot + 1)
+                        ? classAndMethod.substring(lastDot + 1) //methodName = "run"
                         : classAndMethod;
 
         String sourceInfo = s.substring(openParen + 1, closeParen).trim();
