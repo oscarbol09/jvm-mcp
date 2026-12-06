@@ -318,6 +318,30 @@ class HikariMXBeanClientTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest(name = "active={0}, waiting={1}, max={2} -> {3}")
+    @org.junit.jupiter.params.provider.CsvSource({
+        "8, 3, 8, EXHAUSTED",
+        "10, 3, 8, EXHAUSTED",
+        "7, 3, 8, DEGRADED",
+        "9, 0, 10, DEGRADED",
+        "5, 0, 10, HEALTHY"
+    })
+    @DisplayName("classifies pool health, treating active above the maximum as exhausted")
+    void shouldClassifyPoolHealth(int active, int waiting, int max, String expected)
+            throws Exception {
+        ObjectName poolName = new ObjectName("com.zaxxer.hikari:type=Pool,name=HealthPool");
+        ObjectName configName = new ObjectName("com.zaxxer.hikari:type=PoolConfig,name=HealthPool");
+        when(mockMbsc.getAttribute(poolName, "ActiveConnections")).thenReturn(active);
+        when(mockMbsc.getAttribute(poolName, "IdleConnections")).thenReturn(0);
+        when(mockMbsc.getAttribute(poolName, "TotalConnections")).thenReturn(active);
+        when(mockMbsc.getAttribute(poolName, "ThreadsAwaitingConnection")).thenReturn(waiting);
+        when(mockMbsc.getAttribute(configName, "MaximumPoolSize")).thenReturn(max);
+
+        try (HikariMXBeanClient client = new HikariMXBeanClient(mockMbsc)) {
+            assertThat(client.readPool(poolName).health().status()).isEqualTo(expected);
+        }
+    }
+
     @Test
     @DisplayName("does not blame CPU or GC when maximum pool size is unknown")
     void shouldHandleUnknownMaximumPoolSize() throws Exception {
