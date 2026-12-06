@@ -36,17 +36,26 @@ public class PostgresSchemaReader implements AutoCloseable {
     private static final int QUERY_TIMEOUT_SECONDS = 10;
 
     // pgjdbc connection properties that load arbitrary classes, read local files, or override the
-    // connection from local service files. Matched against the lower-cased parameter key.
+    // connection (its host, port or database, or a local service file). Matched against the
+    // lower-cased parameter key.
     private static final Set<String> DANGEROUS_PARAMETERS =
             Set.of(
                     "allowencodingchanges",
                     "authenticationpluginclassname",
                     "classloaderstrategy",
+                    "dbname",
                     "gsslib",
+                    "host",
                     "jaasapplicationname",
+                    "jaaslogin",
+                    "kerberosservername",
                     "loggerfile",
                     "loggerlevel",
                     "options",
+                    "pgdbname",
+                    "pghost",
+                    "pgport",
+                    "port",
                     "service",
                     "socketfactory",
                     "socketfactoryarg",
@@ -58,7 +67,9 @@ public class PostgresSchemaReader implements AutoCloseable {
                     "sslpassword",
                     "sslpasswordcallback",
                     "sslrootcert",
-                    "sspiserviceclass");
+                    "sspiserviceclass",
+                    "usespnego",
+                    "xmlfactoryfactory");
 
     // LRU Cache for DataSources to prevent connection leaks across different databases
     private static final Map<String, HikariDataSource> DATA_SOURCES =
@@ -125,6 +136,13 @@ public class PostgresSchemaReader implements AutoCloseable {
         } catch (Exception e) {
             throw new IllegalArgumentException(
                     "Malformed PostgreSQL JDBC URL: " + e.getMessage(), e);
+        }
+
+        // pgjdbc does not treat '#' as a fragment delimiter, so anything after it is still read
+        // as connection parameters while URI.getRawQuery() ignores it.
+        if (uri.getRawFragment() != null) {
+            throw new IllegalArgumentException(
+                    "Security Protection: JDBC URL fragments ('#') are prohibited");
         }
 
         if (uri.getUserInfo() != null) {
