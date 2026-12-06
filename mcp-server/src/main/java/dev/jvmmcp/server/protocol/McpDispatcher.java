@@ -138,8 +138,8 @@ public class McpDispatcher {
         if (isNotification) {
             try {
                 processMethod(method, req);
-            } catch (Exception e) {
-                System.err.println("[jvm-mcp] Error processing notification: " + e.getMessage());
+            } catch (Throwable t) {
+                System.err.println("[jvm-mcp] Error processing notification: " + t.getMessage());
             }
             return Optional.empty();
         }
@@ -157,13 +157,15 @@ public class McpDispatcher {
                 response.put("result", result != null ? result : Map.of());
             }
             return Optional.of(response);
-        } catch (Exception e) {
+        } catch (Throwable t) {
             String errorRef = java.util.UUID.randomUUID().toString().substring(0, 8);
             System.err.println(
                     "[jvm-mcp] [err-"
                             + errorRef
-                            + "] Internal error handling request: "
-                            + e.getMessage());
+                            + "] Internal error handling request ("
+                            + t.getClass().getSimpleName()
+                            + "): "
+                            + t.getMessage());
             response.put(
                     "error",
                     Map.of("code", -32603, "message", "Internal error (ref: " + errorRef + ")"));

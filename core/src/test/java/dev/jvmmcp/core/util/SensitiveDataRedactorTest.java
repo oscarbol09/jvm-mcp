@@ -418,4 +418,35 @@ class SensitiveDataRedactorTest {
         assertThat(SensitiveDataRedactor.redact("-----BEGIN CERTIFICATE-----\npublic"))
                 .isEqualTo("-----BEGIN CERTIFICATE-----\npublic");
     }
+
+    @Test
+    @DisplayName("redactDeep terminates safely on cyclic graphs and excessive nesting depth")
+    @SuppressWarnings("unchecked")
+    void testDeepRedactionHandlesCyclesAndExcessiveDepth() {
+        Map<String, Object> cyclic = new LinkedHashMap<>();
+        cyclic.put("token", "secret123");
+        cyclic.put("self", cyclic);
+
+        Map<String, Object> redactedCyclic =
+                (Map<String, Object>) SensitiveDataRedactor.redactDeep(cyclic);
+        assertThat(redactedCyclic.get("token")).isEqualTo("***");
+        assertThat(redactedCyclic.get("self")).isEqualTo("[cyclic]");
+
+        // Shared non-cyclic DAG references must still be traversed normally.
+        Map<String, Object> shared = Map.of("password", "hunter2");
+        List<Object> dag = List.of(shared, shared);
+        List<Object> redactedDag = (List<Object>) SensitiveDataRedactor.redactDeep(dag);
+        assertThat(redactedDag)
+                .containsExactly(Map.of("password", "***"), Map.of("password", "***"));
+
+        Object deep = "ok";
+        for (int i = 0; i < 150; i++) {
+            deep = List.of(deep);
+        }
+        Object deepInput = deep;
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> SensitiveDataRedactor.redactDeep(deepInput))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("depth");
+    }
 }

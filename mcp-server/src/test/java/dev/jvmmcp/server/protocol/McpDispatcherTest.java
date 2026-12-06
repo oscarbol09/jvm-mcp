@@ -488,4 +488,33 @@ class McpDispatcherTest {
         assertThat(resp).containsKey("error").doesNotContainKey("result");
         assertThat(((Map<String, Object>) resp.get("error")).get("code")).isEqualTo(-32601);
     }
+
+    @Test
+    @DisplayName("dispatch converts LinkageError or other Throwables into -32603 responses")
+    void testInternalErrorCatchingThrowable() {
+        ToolRegistry errorRegistry =
+                new ToolRegistry() {
+                    @Override
+                    public Map<String, Object> execute(
+                            String toolName, Map<String, Object> arguments) {
+                        throw new LinkageError("jdk.attach native symbol missing");
+                    }
+                };
+        McpDispatcher errorDispatcher = new McpDispatcher(errorRegistry);
+
+        String line =
+                "{\"jsonrpc\":\"2.0\",\"id\":501,\"method\":\"tools/call\",\"params\":{\"name\":\"faulty_tool\",\"arguments\":{}}}";
+        Optional<Object> response = errorDispatcher.dispatch(line);
+
+        assertThat(response).isPresent();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> resp = (Map<String, Object>) response.get();
+        assertThat(resp.get("id")).isEqualTo(501);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> error = (Map<String, Object>) resp.get("error");
+        assertThat(error.get("code")).isEqualTo(-32603);
+        assertThat(error.get("message").toString())
+                .contains("Internal error")
+                .doesNotContain("native symbol");
+    }
 }
