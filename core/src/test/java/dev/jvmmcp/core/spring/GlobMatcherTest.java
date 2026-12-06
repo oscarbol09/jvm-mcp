@@ -97,4 +97,38 @@ class GlobMatcherTest {
                 IllegalArgumentException.class, () -> GlobMatcher.compileGlob(excessivePattern));
         assertThat(GlobMatcher.matches("test", excessivePattern)).isFalse();
     }
+
+    @Test
+    @DisplayName("Alternating wildcards and literals match in bounded time on adversarial input")
+    void shouldMatchAdversarialPatternsInBoundedTime() {
+        String text = "a".repeat(40);
+        String pattern = "*a".repeat(24) + "*b";
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                java.time.Duration.ofSeconds(2),
+                () -> assertThat(GlobMatcher.matches(text, pattern)).isFalse());
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                java.time.Duration.ofSeconds(2),
+                () -> assertThat(GlobMatcher.matches(text + "b", pattern)).isTrue());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "abcabc, *abc, true",
+        "abcabd, *abc, false",
+        "aXbXc, a*b*c, true",
+        "ab, a*b*c, false",
+        "mississippi, m*iss*ppi, true",
+        "mississippi, m*iss*ppx, false",
+        "abc, ???, true",
+        "abc, ????, false",
+        "ABC, abc, true",
+        "abc, a?c, true",
+        "abc, *?*?*?*, true",
+        "ab, *?*?*?*, false"
+    })
+    @DisplayName("Backtracking over several wildcards agrees with the regex built by compileGlob")
+    void shouldAgreeWithTheCompiledRegex(String text, String pattern, boolean expected) {
+        assertThat(GlobMatcher.matches(text, pattern)).isEqualTo(expected);
+        assertThat(GlobMatcher.compileGlob(pattern).matcher(text).matches()).isEqualTo(expected);
+    }
 }
