@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -210,14 +211,14 @@ public class JvmAttachService {
     AttachResult mapAttachException(String pid, Exception e) {
         if (e instanceof AttachNotSupportedException) {
             String msg = e.getMessage() != null ? e.getMessage() : "";
-            if (msg.toLowerCase().contains("different")
-                    || msg.toLowerCase().contains("namespace")) {
+            if (msg.toLowerCase(Locale.ROOT).contains("different")
+                    || msg.toLowerCase(Locale.ROOT).contains("namespace")) {
                 return AttachResult.unsupportedNamespace(pid, msg);
             }
             return AttachResult.error(pid, "Attach not supported for PID " + pid + ": " + msg);
         } else if (e instanceof IOException) {
             String msg = e.getMessage() != null ? e.getMessage() : "";
-            String lower = msg.toLowerCase();
+            String lower = msg.toLowerCase(Locale.ROOT);
             if (lower.contains("permission denied") || lower.contains("access denied")) {
                 return AttachResult.permissionDenied(pid, msg);
             }
@@ -264,7 +265,7 @@ public class JvmAttachService {
         String command = displayName.trim();
 
         // Handle "-jar " prefix explicitly
-        if (command.toLowerCase().startsWith("-jar ")) {
+        if (command.toLowerCase(Locale.ROOT).startsWith("-jar ")) {
             command = command.substring(5).trim();
         }
 
@@ -278,7 +279,7 @@ public class JvmAttachService {
         }
 
         String launchTarget = firstToken(command);
-        if (launchTarget.toLowerCase().endsWith(".jar")) {
+        if (launchTarget.toLowerCase(Locale.ROOT).endsWith(".jar")) {
             return stripJarPath(launchTarget);
         }
 
@@ -298,7 +299,7 @@ public class JvmAttachService {
     }
 
     private Path resolveWorkingDirectory(long pid) {
-        if (!System.getProperty("os.name", "").toLowerCase().contains("linux")) {
+        if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
             return null;
         }
         Path procWorkingDirectory = Path.of("/proc", Long.toString(pid), "cwd");

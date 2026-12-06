@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.jvmmcp.core.model.*;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -343,6 +344,26 @@ class MemoryMXBeanClientTest {
         assertThat(gcPressure.recommendation()).contains("GC Lifetime Overhead");
         assertThat(gcPressure.totalGcTimeMs()).isEqualTo(2000);
         assertThat(gcPressure.totalGcCount()).isEqualTo(10);
+    }
+
+    @Test
+    @DisplayName("Should ignore invalid memory pools")
+    void shouldIgnoreInvalidMemoryPools() {
+        MemoryUsageInfo normalHeap = usage(200, 1000, 1000);
+
+        List<MemoryPoolInfo> pools =
+                Arrays.asList(
+                        null,
+                        pool(null, usage(960, 1000, 1000)),
+                        pool("Metaspace", null),
+                        pool("Metaspace", usage(960, 1000, 1000)));
+
+        MemoryPressure pressure =
+                memoryClient.evaluatePressure(normalHeap, pools, List.of(), 10000L);
+
+        assertThat(pressure.level()).isEqualTo(MemoryPressureLevel.CRITICAL);
+
+        assertThat(pressure.metaspaceUsageRatio()).isEqualTo(0.96);
     }
 
     private MemoryPoolInfo pool(String name, MemoryUsageInfo usage) {
