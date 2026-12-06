@@ -94,6 +94,14 @@ public final class SimpleJson {
                     default:
                         if (c < 32) {
                             sb.append(String.format("\\u%04x", (int) c));
+                        } else if (Character.isHighSurrogate(c)) {
+                            if (i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                                sb.append(c).append(s.charAt(++i));
+                            } else {
+                                sb.append(String.format("\\u%04x", (int) c));
+                            }
+                        } else if (Character.isLowSurrogate(c)) {
+                            sb.append(String.format("\\u%04x", (int) c));
                         } else {
                             sb.append(c);
                         }
@@ -177,11 +185,11 @@ public final class SimpleJson {
         if (json == null) {
             return null;
         }
-        String trimmed = json.trim();
-        if (trimmed.isEmpty()) {
+        Tokenizer tokenizer = new Tokenizer(json);
+        tokenizer.skipWhitespace();
+        if (!tokenizer.hasMore()) {
             return null;
         }
-        Tokenizer tokenizer = new Tokenizer(trimmed);
         Object value = parseValue(tokenizer);
         tokenizer.skipWhitespace();
         if (tokenizer.hasMore()) {
@@ -437,7 +445,7 @@ public final class SimpleJson {
 
         String numStr = tokenizer.substring(start, tokenizer.getIndex());
         if (isFloatingPoint) {
-            return Double.parseDouble(numStr);
+            return parseFiniteDouble(numStr, start);
         }
         try {
             long l = Long.parseLong(numStr);
@@ -446,8 +454,17 @@ public final class SimpleJson {
             }
             return l;
         } catch (NumberFormatException e) {
-            return Double.parseDouble(numStr);
+            return parseFiniteDouble(numStr, start);
         }
+    }
+
+    private static double parseFiniteDouble(String numStr, int start) {
+        double value = Double.parseDouble(numStr);
+        if (!Double.isFinite(value)) {
+            throw new IllegalArgumentException(
+                    "Number out of finite double range at position " + start + ": " + numStr);
+        }
+        return value;
     }
 
     private static int consumeDigits(Tokenizer tokenizer) {
@@ -526,9 +543,13 @@ public final class SimpleJson {
         }
 
         void skipWhitespace() {
-            while (hasMore() && Character.isWhitespace(src.charAt(index))) {
+            while (hasMore() && isJsonWhitespace(src.charAt(index))) {
                 index++;
             }
+        }
+
+        private static boolean isJsonWhitespace(char c) {
+            return c == ' ' || c == '\t' || c == '\n' || c == '\r';
         }
 
         int getIndex() {

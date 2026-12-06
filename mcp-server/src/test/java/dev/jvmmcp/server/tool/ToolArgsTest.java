@@ -378,7 +378,7 @@ class ToolArgsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"1234.99", "9223372036854775808", "1e400"})
+    @ValueSource(strings = {"1234.99", "9223372036854775808", "1e308"})
     void rejectsInvalidLongsFromJson(String number) {
         Map<String, Object> args = SimpleJson.parseObject("{\"pid\":" + number + "}");
         assertThatThrownBy(() -> ToolArgs.getLongArg(args, "pid", true))

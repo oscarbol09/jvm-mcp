@@ -571,4 +571,58 @@ class SimpleJsonTest {
         assertThat(json).contains("\"null\":\"valueForNull\"");
         assertThat(json).contains("\"normalKey\":123");
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1e500", "-1e500", "1e309"})
+    @DisplayName("parse should reject numbers that overflow finite double range")
+    void shouldRejectOverflowingNumbers(String overflowingNumber) {
+        assertThatThrownBy(() -> SimpleJson.parse(overflowingNumber))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("finite");
+        assertThatThrownBy(() -> SimpleJson.parse("{\"n\":" + overflowingNumber + "}"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("finite");
+    }
+
+    @Test
+    @DisplayName("parse should reject integer overflow beyond finite double range")
+    void shouldRejectOversizedIntegers() {
+        String hugeInt = "9".repeat(310);
+        assertThatThrownBy(() -> SimpleJson.parse(hugeInt))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("finite");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "\u000B{\"a\":1}",
+                "\f{\"a\":1}",
+                "\u0085{\"a\":1}",
+                "\u2028{\"a\":1}",
+                "\u3000{\"a\":1}",
+                "{\"a\":\u000B1}"
+            })
+    @DisplayName("parse should reject non-RFC-8259 whitespace characters")
+    void shouldRejectNonRfcWhitespace(String json) {
+        assertThatThrownBy(() -> SimpleJson.parse(json))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("toJson should escape unpaired UTF-16 surrogates while preserving valid pairs")
+    void shouldEscapeUnpairedSurrogatesAndPreserveValidPairs() {
+        assertThat(SimpleJson.toJson("\uD800")).isEqualTo("\"\\ud800\"");
+        assertThat(SimpleJson.toJson("\uDC00")).isEqualTo("\"\\udc00\"");
+        assertThat(SimpleJson.toJson("\uD800x")).isEqualTo("\"\\ud800x\"");
+        assertThat(SimpleJson.toJson("\uDC00\uD800")).isEqualTo("\"\\udc00\\ud800\"");
+
+        String emoji = "\uD83D\uDE00";
+        String serializedEmoji = SimpleJson.toJson(emoji);
+        assertThat(serializedEmoji).isEqualTo("\"" + emoji + "\"");
+        assertThat(SimpleJson.parse(serializedEmoji)).isEqualTo(emoji);
+
+        assertThat(SimpleJson.parse(SimpleJson.toJson("\uD800"))).isEqualTo("\uD800");
+        assertThat(SimpleJson.parse(SimpleJson.toJson("\uDC00"))).isEqualTo("\uDC00");
+    }
 }
