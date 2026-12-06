@@ -216,6 +216,35 @@ class PostgresSchemaReaderValidationTest {
     }
 
     @Test
+    @DisplayName("sanitizeQuery redacts password literals with escaped quotes and dollar quoting")
+    void shouldRedactEscapedAndDollarQuotedPasswordLiterals() {
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER USER alice WITH PASSWORD 'p''secret123'"))
+                .isEqualTo("ALTER USER alice WITH PASSWORD '***'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER USER alice WITH PASSWORD E'p\\'secret123' VALID UNTIL 'infinity'"))
+                .isEqualTo("ALTER USER alice WITH PASSWORD '***' VALID UNTIL 'infinity'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER USER alice WITH PASSWORD $$supersecret123$$"))
+                .isEqualTo("ALTER USER alice WITH PASSWORD '***'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "CREATE ROLE bob PASSWORD $pw$hunter2$pw$"))
+                .isEqualTo("CREATE ROLE bob PASSWORD '***'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "CREATE ROLE bob PASSWORD $pw$it's a 'quoted' $$ secret$pw$ LOGIN"))
+                .isEqualTo("CREATE ROLE bob PASSWORD '***' LOGIN");
+        // A bind parameter is not a literal: nothing to redact.
+        String parameter = "ALTER USER alice WITH PASSWORD $1";
+        org.assertj.core.api.Assertions.assertThat(PostgresSchemaReader.sanitizeQuery(parameter))
+                .isEqualTo(parameter);
+    }
+
+    @Test
     @DisplayName("sanitizeQuery redacts tokens and API keys in slow queries, not only passwords")
     void shouldRedactCredentialsInSlowQueries() {
         String bearer =
