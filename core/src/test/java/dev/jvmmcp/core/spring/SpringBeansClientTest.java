@@ -336,6 +336,33 @@ class SpringBeansClientTest {
     }
 
     @Test
+    @DisplayName("inspectBeans filters with alternating wildcards without regex backtracking")
+    void shouldFilterWithAlternatingWildcardsInBoundedTime() {
+        String longName = "a".repeat(40);
+        String json =
+                """
+                {"contexts": {"app": {"beans": {
+                  "%s": {"aliases": [], "scope": "singleton", "type": "x.Y",
+                         "resource": null, "dependencies": []}
+                }}}}
+                """
+                        .formatted(longName);
+        when(actuatorProbe.probe(virtualMachine))
+                .thenReturn(
+                        Optional.of(
+                                new ActuatorProbe.ProbeResult(
+                                        "http://localhost:8080/actuator/beans", json)));
+        String adversarial = "*a".repeat(24) + "*b";
+
+        SpringBeansReport report =
+                org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+                        java.time.Duration.ofSeconds(5),
+                        () -> client.inspectBeans(123L, virtualMachine, mbsc, adversarial));
+
+        assertThat(report.totalBeans()).isZero();
+    }
+
+    @Test
     @DisplayName("inspectFromActuatorUrl correctly handles reachable vs unreachable URLs")
     void shouldInspectDirectActuatorUrl() {
         when(actuatorProbe.fetchFromUrl("http://reachable:8080"))
