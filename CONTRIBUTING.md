@@ -17,8 +17,8 @@ Before writing code, please review these foundational design decisions:
    - The server follows a clean, decoupled architecture:
      - `dev.jvmmcp.server.transport.McpTransport`: Manages the non-blocking `stdio` loop, virtual threads, and synchronized `stdout` response frames.
      - `dev.jvmmcp.server.protocol.McpDispatcher`: Handles JSON-RPC protocol negotiation (`initialize`, `ping`, `tools/list`, `tools/call`) and error taxonomy.
-     - `dev.jvmmcp.server.tool.ToolRegistry` & `ToolHandler`: Pluggable domain handlers implementing `execute(toolName, args, ...)`.
-     - `dev.jvmmcp.ServeCommand`: Thin Picocli entry point (< 70 lines) that orchestrates startup, shutdown hooks, and transport execution.
+     - `dev.jvmmcp.server.tool.ToolRegistry` & `ToolHandler`: Pluggable domain handlers implementing `execute(toolName, args)`.
+     - `dev.jvmmcp.ServeCommand`: Thin Picocli entry point (106 lines) that orchestrates startup, shutdown hooks, and transport execution.
    - Keep the CLI lean and zero-framework: do not introduce external application frameworks (no Spring Boot runtime, Quarkus, or heavy JSON dependencies).
 
 3. **Jlink & Jpackage Custom Runtime Architecture:**
@@ -83,7 +83,7 @@ Keep the documentation in sync with the implementation. When changing code const
 
 4. **Implement or Extend a `ToolHandler` in `mcp-server/`:**
    - Place domain handlers under `dev.jvmmcp.server.tool.*` (e.g., `JvmDiagnosticToolHandler`, `SpringBeansToolHandler`, `PostgresToolHandler`, `ActuatorToolHandler` or a new class implementing `ToolHandler`).
-   - Declare the tool name in `toolNames()`, JSON Schema in `toolDefinitions()`, and execution logic in `execute(toolName, args, pid, vm, attachService)`.
+   - Declare the tool name in `toolNames()`, JSON Schema in `toolDefinitions()`, and execution logic in `execute(toolName, args)` (the `ToolHandler` interface: `Map<String, Object> execute(String toolName, Map<String, Object> arguments)`).
    - Use `ToolArgs` for type-safe parameter extraction (`getStringArg`, `getLongArg`, etc.).
    - Register the handler in `ToolRegistry` within `ServeCommand#call()`.
    - Add unit tests under `mcp-server/src/test/java/dev/jvmmcp/server/tool/`.
