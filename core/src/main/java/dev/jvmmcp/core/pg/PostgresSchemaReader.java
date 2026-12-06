@@ -570,18 +570,23 @@ public class PostgresSchemaReader implements AutoCloseable {
      */
     public SlowQueryAnalysis findSlowQueries(int limit) throws SQLException {
         int effectiveLimit = slowQueryLimit(limit);
-        boolean hasExtension = false;
+        String extensionSchema = null;
         try (Connection conn = getConnection()) {
             try (Statement stmt = conn.createStatement()) {
                 stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
-                hasExtension =
+                extensionSchema =
                         executeCancellable(
                                 stmt,
                                 () -> {
                                     try (ResultSet rs =
                                             stmt.executeQuery(
-                                                    "SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'")) {
-                                        return rs.next();
+                                                    """
+                                                    SELECT n.nspname AS schema_name
+                                                    FROM pg_extension e
+                                                    JOIN pg_namespace n ON n.oid = e.extnamespace
+                                                    WHERE e.extname = 'pg_stat_statements'
+                                                    """)) {
+                                        return rs.next() ? rs.getString("schema_name") : null;
                                     }
                                 });
             } catch (SQLException e) {
@@ -594,9 +599,10 @@ public class PostgresSchemaReader implements AutoCloseable {
                         e);
             }
 
-            if (!hasExtension) {
+            if (extensionSchema == null) {
                 return new SlowQueryAnalysis(false, List.of());
             }
+            String quotedExtensionSchema = quoteIdentifier(extensionSchema);
 
             // Universal JSON-based query bypassing parse-time column validation for backward
             // compatibility (PG 12 / 13+)
@@ -622,13 +628,14 @@ public class PostgresSchemaReader implements AutoCloseable {
                     ) AS compatible_max_time,
                     rows
                 FROM
-                    pg_stat_statements pss
+                    %s.pg_stat_statements pss
                 WHERE
                     dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
                 ORDER BY
                     compatible_total_time DESC
                 LIMIT ?
-                """;
+                """
+                            .formatted(quotedExtensionSchema);
             List<SlowQueryInfo> slowQueries;
             try (PreparedStatement stmt = conn.prepareStatement(sql)) {
                 stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
@@ -666,6 +673,13 @@ public class PostgresSchemaReader implements AutoCloseable {
 
     static int slowQueryLimit(int limit) {
         return Math.clamp(limit, 1, MAX_SLOW_QUERY_LIMIT);
+    }
+
+    private static String quoteIdentifier(String identifier) throws SQLException {
+        if (identifier.isEmpty() || identifier.indexOf('\0') >= 0) {
+            throw new SQLException("Invalid pg_stat_statements schema identifier");
+        }
+        return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }
 
     // pg_class.reltuples is -1 until ANALYZE or VACUUM. Callers treat the value as a count.
