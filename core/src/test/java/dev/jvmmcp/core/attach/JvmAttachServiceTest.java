@@ -13,6 +13,7 @@ import com.sun.tools.attach.VirtualMachineDescriptor;
 import dev.jvmmcp.core.model.JvmProcess;
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -373,6 +374,23 @@ class JvmAttachServiceTest {
                     attachService.mapAttachException(
                             "105", new RuntimeException("Unexpected panic"));
             assertThat(unexpectedResult.status()).isEqualTo(AttachStatus.GENERIC_ERROR);
+        }
+
+        @Test
+        @ResourceLock("java.util.Locale")
+        void shouldHandleTurkishLocale() {
+            Locale original = Locale.getDefault();
+
+            try {
+                Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+
+                AttachResult permResult =
+                        attachService.mapAttachException("102", new IOException("ACCESS DENIED"));
+                assertThat(permResult.status()).isEqualTo(AttachStatus.PERMISSION_DENIED);
+
+            } finally {
+                Locale.setDefault(original);
+            }
         }
     }
 

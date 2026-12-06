@@ -6,6 +6,7 @@ import dev.jvmmcp.core.model.Framework;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 import org.junit.jupiter.api.DisplayName;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.extension.AnnotatedElementContext;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.io.TempDirFactory;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -33,6 +35,22 @@ class FrameworkDetectorTest {
     void shouldDetectExpectedFramework(String displayName, Framework expected) {
         Framework result = FrameworkDetector.detect(displayName, "");
         assertThat(result).isEqualTo(expected);
+    }
+
+    @Test
+    @ResourceLock("java.util.Locale")
+    void shouldDetectMicronautInTurkishLocale() {
+        Locale original = Locale.getDefault();
+
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+
+            Framework result = FrameworkDetector.detect("IO.MICRONAUT.runtime.Micronaut", "");
+            assertThat(result).isEqualTo(Framework.MICRONAUT);
+
+        } finally {
+            Locale.setDefault(original);
+        }
     }
 
     @Test
