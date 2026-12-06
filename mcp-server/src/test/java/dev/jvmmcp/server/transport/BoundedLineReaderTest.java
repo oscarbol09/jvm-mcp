@@ -45,6 +45,58 @@ class BoundedLineReaderTest {
     }
 
     @Test
+    @DisplayName("a CRLF line may hold maxBytes bytes of content, the same as an LF line")
+    void testCrlfLineAtTheLimit() throws Exception {
+        String payload = "x".repeat(16);
+        for (String terminator : new String[] {"\n", "\r\n"}) {
+            try (BoundedLineReader reader =
+                    new BoundedLineReader(
+                            new ByteArrayInputStream(
+                                    (payload + terminator + "next" + terminator)
+                                            .getBytes(StandardCharsets.UTF_8)),
+                            16,
+                            4)) {
+                assertThat(reader.readLine()).isEqualTo(payload);
+                assertThat(reader.readLine()).isEqualTo("next");
+                assertThat(reader.readLine()).isNull();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a line one byte over the limit is rejected with LF and with CRLF")
+    void testLineOverTheLimitIsRejectedWithEitherTerminator() throws Exception {
+        for (String terminator : new String[] {"\n", "\r\n"}) {
+            try (BoundedLineReader reader =
+                    new BoundedLineReader(
+                            new ByteArrayInputStream(
+                                    ("x".repeat(17) + terminator + "ok" + terminator)
+                                            .getBytes(StandardCharsets.UTF_8)),
+                            16,
+                            4,
+                            64)) {
+                assertThatThrownBy(reader::readLine).isInstanceOf(LineTooLargeException.class);
+                assertThat(reader.readLine()).isEqualTo("ok");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a carriage return at the limit that no newline follows is still over the limit")
+    void testCarriageReturnPastTheLimitWithoutNewline() throws Exception {
+        try (BoundedLineReader reader =
+                new BoundedLineReader(
+                        new ByteArrayInputStream(
+                                ("x".repeat(16) + "\rabc\nok\n").getBytes(StandardCharsets.UTF_8)),
+                        16,
+                        4,
+                        64)) {
+            assertThatThrownBy(reader::readLine).isInstanceOf(LineTooLargeException.class);
+            assertThat(reader.readLine()).isEqualTo("ok");
+        }
+    }
+
+    @Test
     @DisplayName("handles empty lines and lines reaching EOF without newline")
     void testEmptyLinesAndEofWithoutNewline() throws Exception {
         String input = "\n\nlast line";

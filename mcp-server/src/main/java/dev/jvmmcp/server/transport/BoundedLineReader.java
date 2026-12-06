@@ -81,6 +81,9 @@ public class BoundedLineReader implements Closeable {
 
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(1024, maxBytes));
         int accumulatedBytes = 0;
+        // A '\r' just past maxBytes is held back: it belongs to the line terminator when a '\n'
+        // follows, so a CRLF line may hold maxBytes bytes of content, the same as an LF line.
+        boolean heldCarriageReturn = false;
 
         while (true) {
             if (bufferPos >= bufferCount) {
@@ -90,6 +93,11 @@ public class BoundedLineReader implements Closeable {
                     if (accumulatedBytes == 0) {
                         return null;
                     }
+                    if (heldCarriageReturn) {
+                        throw new LineTooLargeException(
+                                "Request line exceeds maximum limit of " + maxBytes + " bytes",
+                                maxBytes);
+                    }
                     return finishLine(out);
                 }
             }
@@ -97,11 +105,23 @@ public class BoundedLineReader implements Closeable {
             while (bufferPos < bufferCount) {
                 byte b = buffer[bufferPos++];
                 if (b == '\n') {
-                    return finishLine(out);
+                    return heldCarriageReturn
+                            ? new String(out.toByteArray(), StandardCharsets.UTF_8)
+                            : finishLine(out);
+                }
+                if (heldCarriageReturn) {
+                    drainOversizedLine();
+                    throw new LineTooLargeException(
+                            "Request line exceeds maximum limit of " + maxBytes + " bytes",
+                            maxBytes);
                 }
 
                 accumulatedBytes++;
                 if (accumulatedBytes > maxBytes) {
+                    if (b == '\r' && accumulatedBytes == maxBytes + 1) {
+                        heldCarriageReturn = true;
+                        continue;
+                    }
                     drainOversizedLine();
                     throw new LineTooLargeException(
                             "Request line exceeds maximum limit of " + maxBytes + " bytes",
