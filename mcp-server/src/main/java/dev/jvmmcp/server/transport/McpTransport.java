@@ -5,6 +5,7 @@ import dev.jvmmcp.server.protocol.McpDispatcher;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -63,6 +64,12 @@ public class McpTransport {
                     String line;
                     try {
                         line = reader.readLine();
+                    } catch (CharacterCodingException e) {
+                        System.err.println(
+                                "[jvm-mcp] Request rejected: invalid UTF-8 byte sequence");
+                        sendResponse(
+                                out, dispatcher.formatParseError("Invalid UTF-8 byte sequence"));
+                        continue;
                     } catch (LineTooLargeException e) {
                         System.err.println("[jvm-mcp] Request rejected: " + e.getMessage());
                         sendResponse(
