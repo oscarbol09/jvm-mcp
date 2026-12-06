@@ -129,7 +129,10 @@ public class MemoryMXBeanClient implements MemoryDiagnosticPort {
 
         double maxMetaspaceRatio = 0.0;
         for (MemoryPoolInfo pool : pools) {
-            String name = pool.name().toLowerCase();
+            if (pool == null || pool.name() == null || pool.usage() == null) {
+                continue;
+            }
+            String name = pool.name().toLowerCase(Locale.ROOT);
             if (name.contains("metaspace") || name.contains("compressed class space")) {
                 MemoryUsageInfo usage = pool.usage();
                 if (usage.maxBytes() > 0) {
@@ -144,7 +147,8 @@ public class MemoryMXBeanClient implements MemoryDiagnosticPort {
         double maxMemoryRatio = Math.max(heapRatio, maxMetaspaceRatio);
 
         // -1 means the MXBean has no reading. Cycle collectors overlap the mutator,
-        // so the alarm ratio uses pause time only. totalGcTimeMs still sums every reading.
+        // so the alarm ratio uses pause time only. totalGcTimeMs still sums every
+        // reading.
         long totalGcTime = 0;
         long totalGcCount = 0;
         long pauseGcTime = 0;
@@ -195,7 +199,8 @@ public class MemoryMXBeanClient implements MemoryDiagnosticPort {
                     "NORMAL: Memory consumption is healthy (< 85% utilization). Garbage collection pauses are within normal thresholds.";
         }
 
-        // the level follows the fuller of heap and metaspace, but the ratio reported is the heap's
+        // the level follows the fuller of heap and metaspace, but the ratio reported is
+        // the heap's
         // own
         return new MemoryPressure(
                 level,
@@ -217,6 +222,7 @@ public class MemoryMXBeanClient implements MemoryDiagnosticPort {
 
     @Override
     public void close() throws Exception {
-        // Client itself holds no native resources; JmxConnectionManager manages the transport.
+        // Client itself holds no native resources; JmxConnectionManager manages the
+        // transport.
     }
 }

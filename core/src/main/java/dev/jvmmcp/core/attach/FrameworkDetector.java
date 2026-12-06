@@ -3,6 +3,7 @@ package dev.jvmmcp.core.attach;
 import dev.jvmmcp.core.model.Framework;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
@@ -29,7 +30,7 @@ public final class FrameworkDetector {
         if (className.isEmpty()) {
             className = firstCommandToken(displayName);
         }
-        String normalizedClassName = className.toLowerCase();
+        String normalizedClassName = className.toLowerCase(Locale.ROOT);
 
         if (normalizedClassName.startsWith("org.springframework.boot.")) {
             return Framework.SPRING_BOOT;
@@ -100,7 +101,7 @@ public final class FrameworkDetector {
 
         String launchTarget = command.startsWith("-jar ") ? command.substring(5).trim() : command;
         String jarPath = firstCommandToken(launchTarget);
-        return jarPath.toLowerCase().endsWith(".jar") ? jarPath : null;
+        return jarPath.toLowerCase(Locale.ROOT).endsWith(".jar") ? jarPath : null;
     }
 
     private static String firstCommandToken(String displayName) {
