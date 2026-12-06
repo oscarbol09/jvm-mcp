@@ -384,7 +384,7 @@ public class SpringBeansClient {
             return report;
         }
 
-        java.util.regex.Pattern pattern = GlobMatcher.compileGlob(filterGlob);
+        GlobMatcher.requireSupportedLength(filterGlob);
         List<SpringContextBeans> filteredContexts = new ArrayList<>();
         int filteredTotal = 0;
 
@@ -394,19 +394,20 @@ public class SpringBeansClient {
                             .filter(
                                     bean ->
                                             (bean.name() != null
-                                                            && pattern.matcher(bean.name())
-                                                                    .matches())
+                                                            && GlobMatcher.matches(
+                                                                    bean.name(), filterGlob))
                                                     || (bean.type() != null
-                                                            && pattern.matcher(bean.type())
-                                                                    .matches())
+                                                            && GlobMatcher.matches(
+                                                                    bean.type(), filterGlob))
                                                     || (bean.aliases() != null
                                                             && bean.aliases().stream()
                                                                     .anyMatch(
                                                                             alias ->
                                                                                     alias != null
-                                                                                            && pattern.matcher(
-                                                                                                            alias)
-                                                                                                    .matches())))
+                                                                                            && GlobMatcher
+                                                                                                    .matches(
+                                                                                                            alias,
+                                                                                                            filterGlob))))
                             .toList();
 
             if (!matchedBeans.isEmpty()) {
