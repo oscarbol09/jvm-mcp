@@ -18,6 +18,7 @@ public class ToolRegistry implements AutoCloseable {
 
     private final List<ToolHandler> registeredHandlers = new ArrayList<>();
     private final Map<String, ToolHandler> handlerMap = new LinkedHashMap<>();
+    private final Map<String, Map<String, Object>> definitionMap = new LinkedHashMap<>();
     private final Duration toolTimeout;
     private final int maxConcurrentExecutions;
     private final Semaphore executionSlots;
@@ -62,6 +63,12 @@ public class ToolRegistry implements AutoCloseable {
         for (String name : names) {
             handlerMap.put(name, handler);
         }
+        for (Map<String, Object> definition : handler.toolDefinitions()) {
+            Object nameObj = definition.get("name");
+            if (nameObj instanceof String defName) {
+                definitionMap.putIfAbsent(defName, definition);
+            }
+        }
     }
 
     public Optional<ToolHandler> getHandler(String toolName) {
@@ -89,6 +96,11 @@ public class ToolRegistry implements AutoCloseable {
                     List.of(Map.of("type", "text", "text", "Unknown tool: " + toolName)),
                     "isError",
                     true);
+        }
+
+        Optional<String> unknownArgsError = validateClosedSchemaArguments(toolName, arguments);
+        if (unknownArgsError.isPresent()) {
+            return errorResult(unknownArgsError.get());
         }
 
         if (!executionSlots.tryAcquire()) {
@@ -211,6 +223,46 @@ public class ToolRegistry implements AutoCloseable {
         if (workerState.compareAndSet(WorkerState.PENDING, WorkerState.CANCELLED)) {
             releasePermit.run();
         }
+    }
+
+    private Optional<String> validateClosedSchemaArguments(
+            String toolName, Map<String, Object> arguments) {
+        if (arguments == null || arguments.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, Object> definition = definitionMap.get(toolName);
+        if (definition == null
+                || !(definition.get("inputSchema") instanceof Map<?, ?> schema)
+                || !Boolean.FALSE.equals(schema.get("additionalProperties"))) {
+            return Optional.empty();
+        }
+        Map<?, ?> properties =
+                schema.get("properties") instanceof Map<?, ?> declared ? declared : Map.of();
+        List<String> unknownKeys = new ArrayList<>();
+        for (Object rawKey : arguments.keySet()) {
+            String key = rawKey != null ? rawKey.toString() : "null";
+            if (!properties.containsKey(key)) {
+                unknownKeys.add(SensitiveDataRedactor.redact(key));
+            }
+        }
+        if (unknownKeys.isEmpty()) {
+            return Optional.empty();
+        }
+        String allowed =
+                properties.isEmpty()
+                        ? " (this tool accepts no arguments)"
+                        : ". Allowed arguments: "
+                                + properties.keySet().stream()
+                                        .map(Object::toString)
+                                        .sorted()
+                                        .reduce((a, b) -> a + ", " + b)
+                                        .orElse("");
+        return Optional.of(
+                "Unknown argument(s) for tool '"
+                        + toolName
+                        + "': "
+                        + String.join(", ", unknownKeys)
+                        + allowed);
     }
 
     private Map<String, Object> errorResult(String message) {

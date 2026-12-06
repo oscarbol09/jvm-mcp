@@ -597,6 +597,74 @@ class ToolRegistryTest {
         }
     }
 
+    @Test
+    @DisplayName(
+            "execute rejects unknown arguments when inputSchema sets additionalProperties false")
+    void rejectsUnknownArgumentsWhenClosedSchema() {
+        try (ToolRegistry registry = new ToolRegistry()) {
+            AtomicInteger calls = new AtomicInteger();
+            registry.register(
+                    new StubToolHandler(
+                            List.of("get_heap_histogram", "list_jvms"),
+                            List.of(
+                                    Map.of(
+                                            "name",
+                                            "get_heap_histogram",
+                                            "inputSchema",
+                                            Map.of(
+                                                    "type",
+                                                    "object",
+                                                    "additionalProperties",
+                                                    false,
+                                                    "properties",
+                                                    Map.of(
+                                                            "pid",
+                                                            Map.of("type", "integer"),
+                                                            "liveOnly",
+                                                            Map.of("type", "boolean")),
+                                                    "required",
+                                                    List.of("pid"))),
+                                    Map.of(
+                                            "name",
+                                            "list_jvms",
+                                            "inputSchema",
+                                            Map.of(
+                                                    "type",
+                                                    "object",
+                                                    "additionalProperties",
+                                                    false,
+                                                    "properties",
+                                                    Map.of(),
+                                                    "required",
+                                                    List.of()))),
+                            (name, args) -> {
+                                calls.incrementAndGet();
+                                return Map.of(
+                                        "content",
+                                        List.of(Map.of("type", "text", "text", "executed")));
+                            }));
+
+            Map<String, Object> typoResult =
+                    registry.execute("get_heap_histogram", Map.of("pid", 123, "live_only", false));
+            assertThat(typoResult).containsEntry("isError", true);
+            assertThat(typoResult.get("content").toString())
+                    .contains("live_only")
+                    .contains("pid")
+                    .contains("liveOnly");
+            assertThat(calls.get()).isZero();
+
+            Map<String, Object> noArgToolResult = registry.execute("list_jvms", Map.of("extra", 1));
+            assertThat(noArgToolResult).containsEntry("isError", true);
+            assertThat(noArgToolResult.get("content").toString()).contains("extra");
+            assertThat(calls.get()).isZero();
+
+            Map<String, Object> validResult =
+                    registry.execute("get_heap_histogram", Map.of("pid", 123, "liveOnly", false));
+            assertThat(validResult.get("isError")).isNull();
+            assertThat(calls.get()).isEqualTo(1);
+        }
+    }
+
     private static class StubToolHandler implements ToolHandler {
         private final List<String> names;
         private final List<Map<String, Object>> defs;
