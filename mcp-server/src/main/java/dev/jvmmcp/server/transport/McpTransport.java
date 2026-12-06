@@ -93,10 +93,12 @@ public class McpTransport {
                                 try {
                                     Optional<Object> response = dispatcher.dispatch(requestLine);
                                     response.ifPresent(resp -> sendResponse(out, resp));
-                                } catch (Exception e) {
+                                } catch (Throwable t) {
                                     System.err.println(
-                                            "[jvm-mcp] Error processing request: "
-                                                    + e.getMessage());
+                                            "[jvm-mcp] Error processing request ("
+                                                    + t.getClass().getSimpleName()
+                                                    + "): "
+                                                    + t.getMessage());
                                     sendResponse(out, recoverFailure(requestLine));
                                 }
                             });
@@ -130,7 +132,7 @@ public class McpTransport {
         String frame;
         try {
             frame = SimpleJson.toJson(response);
-        } catch (Exception e) {
+        } catch (Throwable t) {
             System.err.println("[jvm-mcp] Failed to serialize response");
             Object id = response instanceof Map<?, ?> map ? validId(map.get("id")) : null;
             frame = SimpleJson.toJson(internalError(id));
@@ -143,7 +145,7 @@ public class McpTransport {
                     System.err.println("[jvm-mcp] Failed to write response");
                 }
             }
-        } catch (Exception e) {
+        } catch (Throwable t) {
             System.err.println("[jvm-mcp] Failed to write response");
         }
     }

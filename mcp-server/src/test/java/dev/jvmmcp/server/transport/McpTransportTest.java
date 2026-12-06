@@ -215,4 +215,34 @@ class McpTransportTest {
         String output = out.toString(StandardCharsets.UTF_8);
         assertThat(output).contains("-32700").contains("\"id\":2").contains("\"result\":{}");
     }
+
+    @Test
+    @DisplayName("handles Error Throwables in worker thread and keeps serving subsequent requests")
+    void testWorkerThreadCatchesThrowableError() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher =
+                new McpDispatcher(registry) {
+                    @Override
+                    public Optional<Object> dispatch(String line) {
+                        if (line.contains("\"id\":1")) {
+                            throw new LinkageError("missing native library");
+                        }
+                        return super.dispatch(line);
+                    }
+                };
+        McpTransport transport = new McpTransport(dispatcher);
+
+        String input =
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+                        + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+        ByteArrayInputStream in = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        int exitCode = transport.start(in, (java.io.OutputStream) out);
+        assertThat(exitCode).isZero();
+        String output = out.toString(StandardCharsets.UTF_8);
+        assertThat(output)
+                .contains("-32603", "\"id\":1", "\"id\":2", "\"result\":{}")
+                .doesNotContain("missing native library");
+    }
 }
