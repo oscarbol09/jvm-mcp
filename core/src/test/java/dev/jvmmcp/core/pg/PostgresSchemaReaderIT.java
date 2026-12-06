@@ -343,7 +343,12 @@ class PostgresSchemaReaderIT {
                 PostgresSchemaReader slowReader =
                         new PostgresSchemaReader(
                                 url, postgres.getUsername(), postgres.getPassword())) {
-            stmt.execute("CREATE EXTENSION pg_stat_statements");
+            stmt.execute("CREATE SCHEMA extensions");
+            stmt.execute("CREATE EXTENSION pg_stat_statements SCHEMA extensions");
+            try (ResultSet rs = stmt.executeQuery("SHOW search_path")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).doesNotContain("extensions");
+            }
             for (int i = 0; i < 40; i++) {
                 stmt.execute("SELECT pg_sleep(0.005) FROM generate_series(1, 1)");
             }
