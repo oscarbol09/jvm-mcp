@@ -62,6 +62,18 @@ function Test-PathEntryMatch {
     return [System.StringComparer]::OrdinalIgnoreCase.Equals($normalizedEntry, $normalizedExpected)
 }
 
+function Invoke-AdvisoryDoctor {
+    param([Parameter(Mandatory)] [string]$ExecutablePath)
+
+    try {
+        & $ExecutablePath doctor
+    } catch {
+        Write-Host "Doctor check failed; continuing installation." -ForegroundColor Yellow
+    } finally {
+        $global:LASTEXITCODE = 0
+    }
+}
+
 if ($Uninstall) {
     Write-Host "Uninstalling JVM-MCP..." -ForegroundColor Yellow
     if (Test-Path $InstallDir) {
@@ -228,7 +240,7 @@ try {
 
     Write-Host "`nJVM-MCP installed successfully!" -ForegroundColor Green
     Write-Host "Running initial system diagnostic (jvm-mcp doctor)..." -ForegroundColor Cyan
-    & $InstalledExe doctor
+    Invoke-AdvisoryDoctor -ExecutablePath $InstalledExe
 
     Write-Host "`nTo get started, restart your terminal or run: jvm-mcp --help" -ForegroundColor Cyan
 }
