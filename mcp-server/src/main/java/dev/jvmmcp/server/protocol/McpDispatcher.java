@@ -4,18 +4,29 @@ import dev.jvmmcp.JvmMcp;
 import dev.jvmmcp.core.util.SimpleJson;
 import dev.jvmmcp.server.tool.ToolArgs;
 import dev.jvmmcp.server.tool.ToolRegistry;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Handles JSON-RPC 2.0 protocol dispatching for MCP server. */
 public class McpDispatcher {
 
     public static final String PROTOCOL_VERSION = "2024-11-05";
 
+    private enum LifecycleState {
+        UNINITIALIZED,
+        INITIALIZING,
+        INITIALIZED
+    }
+
     private final ToolRegistry toolRegistry;
     private final String serverName;
     private final String serverVersion;
+    private final AtomicReference<LifecycleState> lifecycleState =
+            new AtomicReference<>(LifecycleState.UNINITIALIZED);
 
     public McpDispatcher(ToolRegistry toolRegistry) {
         this(toolRegistry, "jvm-mcp", JvmMcp.getVersion());
@@ -27,13 +38,18 @@ public class McpDispatcher {
         this.serverVersion = serverVersion;
     }
 
+    public boolean isInitialized() {
+        return lifecycleState.get() == LifecycleState.INITIALIZED;
+    }
+
     /**
-     * Parses a raw line of input and dispatches it as a JSON-RPC request.
+     * Parses a raw line of input and dispatches it as a JSON-RPC request or batch.
      *
      * @param requestLine raw JSON string
-     * @return response map if a response is expected, or empty for notifications
+     * @return response object (single map or batch list) if a response is expected, or empty for
+     *     notifications
      */
-    public Optional<Map<String, Object>> dispatch(String requestLine) {
+    public Optional<Object> dispatch(String requestLine) {
         Object parsed;
         try {
             if (requestLine == null || requestLine.isBlank()) {
@@ -45,15 +61,39 @@ public class McpDispatcher {
             return Optional.of(formatParseError(e.getMessage()));
         }
 
-        if (!(parsed instanceof Map<?, ?> requestMap)) {
-            return Optional.of(
-                    formatInvalidRequest(
-                            null, "Invalid Request: top-level JSON value must be an object"));
+        if (parsed instanceof Map<?, ?> requestMap) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> req = (Map<String, Object>) requestMap;
+            return handleRequest(req).map(resp -> (Object) resp);
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> req = (Map<String, Object>) requestMap;
-        return handleRequest(req);
+        if (parsed instanceof List<?> batch) {
+            return handleBatch(batch);
+        }
+
+        return Optional.of(
+                formatInvalidRequest(
+                        null, "Invalid Request: top-level JSON value must be an object or array"));
+    }
+
+    private Optional<Object> handleBatch(List<?> batch) {
+        if (batch.isEmpty()) {
+            return Optional.of(
+                    formatInvalidRequest(null, "Invalid Request: batch array cannot be empty"));
+        }
+        List<Map<String, Object>> responses = new ArrayList<>();
+        for (Object item : batch) {
+            if (item instanceof Map<?, ?> itemMap) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> req = (Map<String, Object>) itemMap;
+                handleRequest(req).ifPresent(responses::add);
+            } else {
+                responses.add(
+                        formatInvalidRequest(
+                                null, "Invalid Request: batch element must be an object"));
+            }
+        }
+        return responses.isEmpty() ? Optional.empty() : Optional.of(responses);
     }
 
     /**
@@ -133,17 +173,60 @@ public class McpDispatcher {
 
     private Map<String, Object> processMethod(String method, Map<String, Object> req) {
         if ("initialize".equals(method)) {
+            Map<String, Object> params = requireObjectParams(req);
+            if (params == null) {
+                return invalidParamsError("Invalid params: 'params' must be an object");
+            }
+            if (params.containsKey("protocolVersion") && params.get("protocolVersion") != null) {
+                if (!(params.get("protocolVersion") instanceof String pv) || pv.isBlank()) {
+                    return invalidParamsError(
+                            "Invalid params: 'protocolVersion' must be a non-empty string");
+                }
+            }
+            if (params.containsKey("capabilities")
+                    && params.get("capabilities") != null
+                    && !(params.get("capabilities") instanceof Map<?, ?>)) {
+                return invalidParamsError("Invalid params: 'capabilities' must be an object");
+            }
+            if (params.containsKey("clientInfo")
+                    && params.get("clientInfo") != null
+                    && !(params.get("clientInfo") instanceof Map<?, ?>)) {
+                return invalidParamsError("Invalid params: 'clientInfo' must be an object");
+            }
+            lifecycleState.set(LifecycleState.INITIALIZING);
             return Map.of(
                     "protocolVersion", PROTOCOL_VERSION,
                     "capabilities", Map.of("tools", Map.of()),
                     "serverInfo", Map.of("name", serverName, "version", serverVersion));
         }
 
+        if ("notifications/initialized".equals(method)) {
+            Map<String, Object> params = requireObjectParams(req);
+            if (params == null) {
+                return invalidParamsError("Invalid params: 'params' must be an object");
+            }
+            lifecycleState.set(LifecycleState.INITIALIZED);
+            return Map.of();
+        }
+
         if ("ping".equals(method)) {
+            Map<String, Object> params = requireObjectParams(req);
+            if (params == null) {
+                return invalidParamsError("Invalid params: 'params' must be an object");
+            }
             return Map.of();
         }
 
         if ("tools/list".equals(method)) {
+            Map<String, Object> params = requireObjectParams(req);
+            if (params == null) {
+                return invalidParamsError("Invalid params: 'params' must be an object");
+            }
+            if (params.containsKey("cursor")
+                    && params.get("cursor") != null
+                    && !(params.get("cursor") instanceof String)) {
+                return invalidParamsError("Invalid params: 'cursor' must be a string");
+            }
             return Map.of("tools", toolRegistry.getToolsList());
         }
 
@@ -154,22 +237,27 @@ public class McpDispatcher {
                     && !toolName.isBlank()) {
                 Object rawArgs = params.get("arguments");
                 if (rawArgs != null && !(rawArgs instanceof Map<?, ?>)) {
-                    return Map.of(
-                            "error",
-                            Map.of(
-                                    "code",
-                                    -32602,
-                                    "message",
-                                    "Invalid params: 'arguments' must be an object"));
+                    return invalidParamsError("Invalid params: 'arguments' must be an object");
                 }
                 Map<String, Object> args = ToolArgs.asMap(rawArgs);
                 return toolRegistry.execute(toolName, args != null ? args : Map.of());
             } else {
-                return Map.of("error", Map.of("code", -32602, "message", "Invalid params"));
+                return invalidParamsError("Invalid params");
             }
         }
 
         return Map.of("error", Map.of("code", -32601, "message", "Method not found"));
+    }
+
+    private static Map<String, Object> requireObjectParams(Map<String, Object> req) {
+        if (!req.containsKey("params") || req.get("params") == null) {
+            return Map.of();
+        }
+        return ToolArgs.asMap(req.get("params"));
+    }
+
+    private static Map<String, Object> invalidParamsError(String message) {
+        return Map.of("error", Map.of("code", -32602, "message", message));
     }
 
     public Map<String, Object> formatParseError(String message) {

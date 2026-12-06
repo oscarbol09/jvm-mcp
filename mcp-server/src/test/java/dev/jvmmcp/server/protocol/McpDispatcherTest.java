@@ -51,11 +51,21 @@ class McpDispatcherTest {
         dispatcher = new McpDispatcher(registry, "test-mcp", "2.0.0");
     }
 
+    @SuppressWarnings("unchecked")
+    private Optional<Map<String, Object>> dispatchMap(String line) {
+        return dispatcher.dispatch(line).map(value -> (Map<String, Object>) value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> dispatchRequiredMap(String line) {
+        return (Map<String, Object>) dispatcher.dispatch(line).orElseThrow();
+    }
+
     @Test
     @DisplayName("dispatch handles initialize method properly")
     void testInitialize() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -76,7 +86,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch handles ping method properly")
     void testPing() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":\"abc\",\"method\":\"ping\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -88,7 +98,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch handles tools/list properly")
     void testToolsList() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"tools/list\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -107,7 +117,7 @@ class McpDispatcherTest {
     void testToolsCallSuccess() {
         String line =
                 "{\"jsonrpc\":\"2.0\",\"id\":200,\"method\":\"tools/call\",\"params\":{\"name\":\"mock_tool\",\"arguments\":{}}}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -124,7 +134,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch returns -32602 when tools/call has null or missing params")
     void testToolsCallInvalidParams() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":201,\"method\":\"tools/call\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -144,7 +154,7 @@ class McpDispatcherTest {
                 String.format(
                         "{\"jsonrpc\":\"2.0\",\"id\":202,\"method\":\"tools/call\",\"params\":{\"name\":\"mock_tool\",\"arguments\":%s}}",
                         invalidArgsJson);
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -161,7 +171,7 @@ class McpDispatcherTest {
     void testToolsCallWithoutArguments() {
         String line =
                 "{\"jsonrpc\":\"2.0\",\"id\":203,\"method\":\"tools/call\",\"params\":{\"name\":\"mock_tool\"}}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -179,7 +189,7 @@ class McpDispatcherTest {
     void testToolsCallWithNullArguments() {
         String line =
                 "{\"jsonrpc\":\"2.0\",\"id\":204,\"method\":\"tools/call\",\"params\":{\"name\":\"mock_tool\",\"arguments\":null}}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -196,7 +206,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch returns -32601 Method not found for unknown methods")
     void testMethodNotFound() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":300,\"method\":\"custom/action\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -212,7 +222,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch ignores notifications without id")
     void testNotifications() {
         String line = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/test\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isEmpty();
     }
@@ -221,7 +231,7 @@ class McpDispatcherTest {
     @MethodSource("malformedInputs")
     @DisplayName("dispatch returns -32700 for empty input and malformed JSON")
     void testParseError(String line) {
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -243,10 +253,11 @@ class McpDispatcherTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"[]", "[1]", "42", "\"x\"", "true", "null"})
-    @DisplayName("dispatch returns -32600 for valid JSON values that are not request objects")
+    @ValueSource(strings = {"[]", "42", "\"x\"", "true", "null"})
+    @DisplayName(
+            "dispatch returns -32600 for valid JSON values that are not request objects or non-empty batches")
     void testNonObjectJsonRequest(String line) {
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -295,7 +306,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch returns -32600 when jsonrpc version is missing or invalid")
     void testInvalidJsonRpcVersion() {
         String line = "{\"id\":1,\"method\":\"ping\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -310,7 +321,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch returns -32600 when method is missing or not a string")
     void testMissingMethod() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":1}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -324,7 +335,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch returns -32600 when id type is not a string, number or null")
     void testInvalidIdType() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":[1, 2],\"method\":\"ping\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -345,7 +356,7 @@ class McpDispatcherTest {
             })
     @DisplayName("invalid id types are never echoed even when other request fields are invalid")
     void testInvalidIdTakesPrecedence(String line) {
-        Map<String, Object> response = dispatcher.dispatch(line).orElseThrow();
+        Map<String, Object> response = dispatchRequiredMap(line);
 
         assertThat(response.get("id")).isNull();
         assertThat(response).containsKey("error").doesNotContainKey("result");
@@ -363,7 +374,7 @@ class McpDispatcherTest {
                 "{\"jsonrpc\":\"2.0\",\"id\":205,\"method\":\"tools/call\",\"params\":{\"name\":\""
                         + toolName
                         + "\"}}";
-        Map<String, Object> response = dispatcher.dispatch(line).orElseThrow();
+        Map<String, Object> response = dispatchRequiredMap(line);
 
         assertThat(response.get("id")).isEqualTo(205);
         assertThat(response).containsKey("error").doesNotContainKey("result");
@@ -377,7 +388,7 @@ class McpDispatcherTest {
     @DisplayName("dispatch supports requests with explicit id: null")
     void testExplicitNullId() {
         String line = "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}";
-        Optional<Map<String, Object>> response = dispatcher.dispatch(line);
+        Optional<Map<String, Object>> response = dispatchMap(line);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -402,7 +413,9 @@ class McpDispatcherTest {
 
         String line =
                 "{\"jsonrpc\":\"2.0\",\"id\":500,\"method\":\"tools/call\",\"params\":{\"name\":\"faulty_tool\",\"arguments\":{}}}";
-        Optional<Map<String, Object>> response = throwingDispatcher.dispatch(line);
+        @SuppressWarnings("unchecked")
+        Optional<Map<String, Object>> response =
+                throwingDispatcher.dispatch(line).map(value -> (Map<String, Object>) value);
 
         assertThat(response).isPresent();
         Map<String, Object> resp = response.get();
@@ -413,5 +426,66 @@ class McpDispatcherTest {
         assertThat(msg).doesNotContain("secret123");
         assertThat(msg).doesNotContain("/etc/passwd");
         assertThat(msg).contains("Internal error");
+    }
+
+    @Test
+    @DisplayName(
+            "dispatch handles mixed JSON-RPC 2.0 batch requests and skips notification outputs")
+    @SuppressWarnings("unchecked")
+    void testBatchMixedRequestsAndInvalidElements() {
+        String batch =
+                "[1,"
+                        + "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},"
+                        + "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"},"
+                        + "{\"jsonrpc\":\"2.0\",\"id\":\"t\",\"method\":\"tools/list\"}]";
+        Object dispatched = dispatcher.dispatch(batch).orElseThrow();
+        assertThat(dispatched).isInstanceOf(List.class);
+        List<Map<String, Object>> responses = (List<Map<String, Object>>) dispatched;
+        assertThat(responses).hasSize(3);
+        assertThat(((Map<String, Object>) responses.get(0).get("error")).get("code"))
+                .isEqualTo(-32600);
+        assertThat(responses.get(1)).containsEntry("id", 1).containsEntry("result", Map.of());
+        assertThat(responses.get(2)).containsEntry("id", "t").containsKey("result");
+        assertThat(dispatcher.isInitialized()).isTrue();
+    }
+
+    @Test
+    @DisplayName("dispatch returns empty when a batch contains only notifications")
+    void testBatchNotificationsOnlyReturnsEmpty() {
+        String batch =
+                "[{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"},"
+                        + "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/custom\"}]";
+        assertThat(dispatcher.dispatch(batch)).isEmpty();
+        assertThat(dispatcher.isInitialized()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"initialize\",\"params\":\"invalid\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"initialize\",\"params\":[1,2]}",
+                "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"initialize\",\"params\":{\"protocolVersion\":123}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\" \"}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"ping\",\"params\":\"invalid\"}",
+                "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/list\",\"params\":42}",
+                "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/list\",\"params\":{\"cursor\":99}}"
+            })
+    @DisplayName("lifecycle methods reject non-object or malformed params with -32602")
+    @SuppressWarnings("unchecked")
+    void testLifecycleMethodsValidateParams(String line) {
+        Map<String, Object> resp = dispatchRequiredMap(line);
+        assertThat(resp).containsKey("error").doesNotContainKey("result");
+        assertThat(((Map<String, Object>) resp.get("error")).get("code")).isEqualTo(-32602);
+    }
+
+    @Test
+    @DisplayName("unknown method with primitive params returns -32601 Method not found")
+    @SuppressWarnings("unchecked")
+    void testUnknownMethodWithPrimitiveParamsReturnsMethodNotFound() {
+        String req =
+                "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"unknown/action\",\"params\":\"bad\"}";
+        Map<String, Object> resp = dispatchRequiredMap(req);
+        assertThat(resp).containsKey("error").doesNotContainKey("result");
+        assertThat(((Map<String, Object>) resp.get("error")).get("code")).isEqualTo(-32601);
     }
 }

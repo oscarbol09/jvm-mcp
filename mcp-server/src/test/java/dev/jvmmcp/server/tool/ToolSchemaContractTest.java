@@ -119,15 +119,19 @@ class ToolSchemaContractTest {
         try (ToolRegistry registry = registry(null, null)) {
             McpDispatcher dispatcher = new McpDispatcher(registry, "test", "1");
             Map<String, Object> response =
-                    dispatcher
-                            .dispatch("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
-                            .orElseThrow();
+                    map(
+                            dispatcher
+                                    .dispatch(
+                                            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+                                    .orElseThrow());
             Map<String, Object> decoded = SimpleJson.parseObject(SimpleJson.toJson(response));
             assertThat(map(decoded.get("result")).get("tools")).isEqualTo(registry.getToolsList());
             Map<String, Object> initialized =
-                    dispatcher
-                            .dispatch("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\"}")
-                            .orElseThrow();
+                    map(
+                            dispatcher
+                                    .dispatch(
+                                            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\"}")
+                                    .orElseThrow());
             assertThat(map(initialized.get("result")))
                     .containsEntry("protocolVersion", "2024-11-05");
         }
