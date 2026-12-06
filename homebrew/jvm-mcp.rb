@@ -8,6 +8,7 @@
 class JvmMcp < Formula
   desc "Native Java Model Context Protocol (MCP) server for live Spring Boot inspection"
   homepage "https://github.com/oscarbol09/jvm-mcp"
+  license "MIT"
   version "1.2.0"
 
   on_macos do

@@ -1355,15 +1355,16 @@
           tool: "get_thread_diagnostics",
           args: { pid: 45231, includeVirtualThreads: true },
           result: {
-            platformThreads: 148,
-            virtualThreads: { active: 12450, mounted: 18, unmounted: 12432 }
+            summary: { pid: 45231, totalCount: 148, virtualThreads: { totalCount: 12450 } },
+            deadlocks: [],
+            topCpuThreads: []
           }
         }
       ],
       assistantHtml: `
         <strong>Project Loom Virtual Thread Metrics:</strong>
         <div class="callout-box success">
-          Java 21 Project Loom confirmed active. <strong>12,450 lightweight virtual threads</strong> are multiplexed across 18 platform carrier threads with zero thread exhaustion.
+          Java 21 Project Loom confirmed active. <strong>12,450 lightweight virtual threads</strong> are running alongside 148 platform threads with zero thread exhaustion.
         </div>
       `
     });

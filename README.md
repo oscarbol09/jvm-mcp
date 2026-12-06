@@ -138,7 +138,7 @@ Your system is ready to use JVM-MCP.
 | **Linux (`ptrace_scope`)** | Linux kernel YAMA restrictions may restrict dynamic attachment. Ensure `/proc/sys/kernel/yama/ptrace_scope` is `0` or grant `CAP_SYS_PTRACE`. |
 | **Docker Containers** | When monitoring processes inside containers, run with `--pid=host` to share the host process namespace and `--cap-add=SYS_PTRACE`. |
 | **macOS (SIP & Hardened Runtime)** | macOS process security requires `jvm-mcp` to run under the same interactive user session. |
-| **Headless / Remote Spring Boot** | When dynamic Attach API is restricted by environment security policies, use **Actuator Remote Mode** (`get_actuator_health`, `get_actuator_metrics`) via standard HTTP/HTTPS without requiring local Attach API access. |
+| **Headless Spring Boot (no Attach API)** | When dynamic Attach API is restricted by environment security policies, use the **Actuator tools** (`get_actuator_health`, `get_actuator_metrics`, `get_actuator_startup`) over HTTP/HTTPS — to a base URL whose host resolves only to loopback addresses (SSRF protection) — without requiring local Attach API access. |
 
 ---
 
@@ -170,13 +170,13 @@ Your system is ready to use JVM-MCP.
 
 #### Docker / OCI Container (GHCR)
 
-The official container image is optimized for remote diagnostic workflows (inspecting PostgreSQL schemas and Spring Boot Actuator endpoints over network):
+The official container image runs the same CLI and MCP server as the standalone archives. The Spring Boot Actuator and PostgreSQL tools keep the same SSRF loopback-only policy inside the container: a target URL whose host does not resolve to a loopback address is refused.
 
 ```bash
 docker run -i --rm ghcr.io/oscarbol09/jvm-mcp:1.2.0 serve
 ```
 
-> **Note on Local Attach API**: The container runs under an unprivileged user (`jvmuser`, UID 10001) with a minimal JRE. Dynamic Attach API inspection of host processes from inside Docker requires host PID namespace sharing (`--pid=host`), `CAP_SYS_PTRACE`, and matching user boundaries. For local JVM introspection, pre-compiled standalone archives or native installers are recommended.
+> **Note on Local Targets**: The container runs under an unprivileged user (`jvmuser`, UID 10001) with a minimal JRE. Dynamic Attach API inspection of host processes from inside Docker requires host PID namespace sharing (`--pid=host`), `CAP_SYS_PTRACE`, and matching user boundaries. An Actuator or PostgreSQL service listening on the host's loopback is only reachable from the container with `--network=host`; a target on any other host is refused. For local JVM introspection, pre-compiled standalone archives or native installers are recommended.
 
 #### Pre-Compiled Standalone Archives
 
@@ -232,7 +232,7 @@ Add `jvm-mcp` to your `claude_desktop_config.json`:
 *(If running from the repository fat JAR directly: `"command": "java", "args": ["-jar", "/path/to/jvm-mcp-server-1.2.0.jar", "serve"]`)*
 
 > [!TIP]
-> **Single-Target Mode (`--attach` and `--actuator`)**: If your AI pair-programming workflow focuses on a specific local application or remote service, pass defaults directly in `args`:
+> **Single-Target Mode (`--attach` and `--actuator`)**: If your AI pair-programming workflow focuses on a specific local application or service, pass defaults directly in `args`:
 > ```json
 > "args": ["serve", "--attach", "45231"]
 > ```
@@ -274,7 +274,7 @@ jvm-mcp beans <pid> --filter "*Service*"
 # Introspect PostgreSQL schema and find missing indexes via JDBC
 jvm-mcp pg --url "jdbc:postgresql://localhost:5432/mydb" --action missing-indexes
 
-# Query remote Spring Boot Actuator endpoints
+# Query Spring Boot Actuator endpoints (loopback-only target)
 jvm-mcp actuator --url "http://localhost:8080" metrics
 
 # Run MCP stdio server with optional defaults (making pid or url optional in tool schemas)
@@ -404,7 +404,7 @@ jvm-mcp pg --url "jdbc:postgresql://localhost:5432/mydb" --action missing-indexe
 
 Java callers can use `findMissingIndexes(schemaName, minTableSizeBytes)` for a threshold in bytes.
 
-Slow-query analysis returns the 20 statements with the highest mean execution time by default.
+Slow-query analysis returns the 20 statements with the highest cumulative execution time by default.
 Set `limit` (or `--limit` on the CLI) to return between 1 and 100 of them:
 
 ```bash
