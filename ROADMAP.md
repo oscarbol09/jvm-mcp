@@ -55,7 +55,7 @@ This roadmap outlines completed development milestones, architectural priorities
 - [x] **Phase 7: Multi-Platform Bundling Pipeline**
   - Abandoned GraalVM Native Image due to `jdk.attach` C++ native library loading constraints under Closed-World AOT.
   - Implemented `jlink` custom JRE stripping for Linux/macOS (~40MB footprint) with recursive symlink-safe bash launcher.
-  - Configured `jpackage` bundling for zero-dependency Windows `.exe` installers.
+  - Configured `jpackage` `app-image` bundling for zero-dependency portable Windows archives (`jvm-mcp-windows-amd64.zip`, containing the `jvm-mcp` app image with its `jvm-mcp.exe` launcher).
   - Implemented two-stage collector release pipeline in GitHub Actions (`build-matrix` + `publish-release`) with SHA-256 checksum generation (`checksums.txt`).
 
 - [x] **Phase 8: Ecosystem, Multi-Platform & Packaging Automation**
@@ -76,7 +76,7 @@ This roadmap outlines completed development milestones, architectural priorities
 
 - [ ] **Phase 10: Target Virtual Threads (Project Loom) Diagnostics (Issue #10)**
   - [x] Enumerate and inspect virtual threads inside target JVM processes via bounded HotSpot thread dump parsing (`Thread.dump_to_file`).
-  - [x] Expose `--virtual` (`-v`) flag in `jvm-mcp threads` and include `includeVirtualThreads` in `get_thread_diagnostics` MCP tool.
+  - [x] Expose the `--virtual` flag in `jvm-mcp threads` and include `includeVirtualThreads` in the `get_thread_diagnostics` and `get_thread_dump` MCP tools.
   - [ ] Track mounted vs unmounted virtual thread counts and continuous carrier thread mapping via JVMTI.
 
 ---
