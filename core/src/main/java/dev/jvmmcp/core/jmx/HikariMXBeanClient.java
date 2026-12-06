@@ -111,7 +111,7 @@ public class HikariMXBeanClient implements HikariDiagnosticPort {
         String status;
         String recommendation;
 
-        if (waiting > 0 && active == max && max > 0) {
+        if (waiting > 0 && active >= max && max > 0) {
             status = "EXHAUSTED";
             recommendation =
                     "CRITICAL: True Connection Starvation detected. Pool is fully active and "
