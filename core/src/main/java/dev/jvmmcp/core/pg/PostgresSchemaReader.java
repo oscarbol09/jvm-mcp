@@ -23,6 +23,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.regex.Pattern;
 
 public class PostgresSchemaReader implements AutoCloseable {
 
@@ -678,8 +679,19 @@ public class PostgresSchemaReader implements AutoCloseable {
         // Redact literals in password statements, then every credential pattern the other
         // tool outputs are scrubbed for (bearer and basic tokens, API keys, JWTs, JDBC URLs).
         String sanitized =
-                query.replaceAll(
-                        "(?i)(password\\s*(?:=\\s*)?|identified\\s+by\\s*)'[^']*'", "$1'***'");
+                PASSWORD_LITERAL.matcher(query).replaceAll(match -> match.group(1) + "'***'");
         return SensitiveDataRedactor.redact(sanitized);
     }
+
+    // The literal after PASSWORD or IDENTIFIED BY: a quoted string whose quote is escaped by
+    // doubling it ('p''w'), an E'...' string with backslash escapes, or a dollar-quoted string
+    // ($$pw$$, $tag$pw$tag$). Group 1 is the keyword that is kept.
+    private static final Pattern PASSWORD_LITERAL =
+            Pattern.compile(
+                    "(password\\s*(?:=\\s*)?|identified\\s+by\\s*)"
+                            + "(?:E'(?:''|\\\\.|[^'\\\\])*'"
+                            + "|'(?:''|[^'])*'"
+                            + "|\\$\\$.*?\\$\\$"
+                            + "|\\$([A-Za-z_][A-Za-z0-9_]*)\\$.*?\\$\\2\\$)",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 }
