@@ -192,4 +192,27 @@ class McpTransportTest {
         assertThat(exitCode).isZero();
         assertThat(out.toString(StandardCharsets.UTF_8).trim()).contains("-32700");
     }
+
+    @Test
+    @DisplayName("rejects malformed UTF-8 lines with -32700 Parse error and keeps processing")
+    void testRejectsInvalidUtf8LineAndContinues() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry);
+        McpTransport transport = new McpTransport(dispatcher);
+
+        byte[] invalidLine = new byte[] {'{', (byte) 0xFF, '}', '\n'};
+        byte[] pingLine =
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n"
+                        .getBytes(StandardCharsets.UTF_8);
+        byte[] combined = new byte[invalidLine.length + pingLine.length];
+        System.arraycopy(invalidLine, 0, combined, 0, invalidLine.length);
+        System.arraycopy(pingLine, 0, combined, invalidLine.length, pingLine.length);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int exitCode = transport.start(new ByteArrayInputStream(combined), out);
+
+        assertThat(exitCode).isZero();
+        String output = out.toString(StandardCharsets.UTF_8);
+        assertThat(output).contains("-32700").contains("\"id\":2").contains("\"result\":{}");
+    }
 }
