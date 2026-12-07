@@ -18,7 +18,7 @@ public final class SensitiveDataRedactor {
      */
     private static final Pattern AUTHORIZATION_PATTERN =
             Pattern.compile(
-                    "(?i)(\\bauthorization[ \\t]*[:=][ \\t]*(?:bearer|basic)[ \\t]+)"
+                    "(?i)(\\bauthorization[\"']?[ \\t]*[:=][ \\t]*[\"']?(?:bearer|basic)[ \\t]+)"
                             + "[^\\s,;\"']+");
 
     private static final Pattern BEARER_PATTERN =
@@ -35,7 +35,10 @@ public final class SensitiveDataRedactor {
      * and deep-redaction map keys.
      */
     private static final Pattern JSON_SECRET_PATTERN =
-            Pattern.compile("(\"((?:[^\"\\\\]|\\\\.)*)\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\"");
+            Pattern.compile(
+                    "(\"((?:[^\"\\\\]|\\\\.)*)\"\\s*:\\s*)"
+                            + "(?:\"(?:[^\"\\\\]|\\\\.)*\"|-?[0-9][0-9.eE+-]*(?![A-Za-z0-9_])"
+                            + "|true(?![A-Za-z0-9_])|false(?![A-Za-z0-9_]))");
 
     /*
      * Capture an assignment key, then determine whether it contains a sensitive identifier.
@@ -48,7 +51,8 @@ public final class SensitiveDataRedactor {
                             + "(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[^'\"\\s,;&]+)");
 
     private static final Pattern JDBC_URL_PATTERN =
-            Pattern.compile("(?i)(jdbc:[a-z:]+://[^:]+:)([^@]+)@", Pattern.CASE_INSENSITIVE);
+            Pattern.compile(
+                    "(?i)(jdbc:[a-z:]+://[^\\s/:@]*:)([^\\s/]+)@", Pattern.CASE_INSENSITIVE);
 
     /*
      * Generic userinfo redaction for any scheme (mongodb, amqp, redis, postgres, https, ...).
