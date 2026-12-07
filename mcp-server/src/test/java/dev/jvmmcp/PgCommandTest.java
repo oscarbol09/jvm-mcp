@@ -247,6 +247,31 @@ class PgCommandTest {
     }
 
     @Test
+    @DisplayName("pg command redacts a password in the malformed-URL error it prints")
+    void shouldRedactPasswordInMalformedUrlError() {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+            CommandLine cmd = new CommandLine(new JvmMcp());
+            int exitCode =
+                    cmd.execute(
+                            "pg",
+                            "--url",
+                            "jdbc:postgresql://localhost:5432/db?password=hunter2 x",
+                            "--action",
+                            "schema");
+
+            assertThat(exitCode).isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("Error inspecting PostgreSQL database")
+                    .doesNotContain("hunter2");
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @Test
     @DisplayName("pg command with unknown action should return exit code 1")
     void shouldFailOnUnknownAction() {
         ByteArrayOutputStream err = new ByteArrayOutputStream();

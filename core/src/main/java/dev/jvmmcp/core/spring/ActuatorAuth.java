@@ -28,6 +28,12 @@ public record ActuatorAuth(String user, String password, String bearerToken, boo
         boolean hasPassword = password != null && !password.isEmpty();
         boolean hasToken = notBlank(bearerToken);
 
+        if (hasControlCharacter(user)
+                || hasControlCharacter(password)
+                || hasControlCharacter(bearerToken)) {
+            return Optional.of(
+                    "Credentials must not contain control characters (such as CR, LF or NUL).");
+        }
         if (hasToken && (hasUser || hasPassword)) {
             return Optional.of(
                     "Use either bearer token or username/password credentials, not both.");
@@ -55,6 +61,10 @@ public record ActuatorAuth(String user, String password, String bearerToken, boo
 
     public boolean hasCredentials() {
         return authorizationHeader().isPresent();
+    }
+
+    private static boolean hasControlCharacter(String s) {
+        return s != null && s.chars().anyMatch(Character::isISOControl);
     }
 
     private static boolean notBlank(String s) {

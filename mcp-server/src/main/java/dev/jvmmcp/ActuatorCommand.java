@@ -126,7 +126,9 @@ public class ActuatorCommand implements Callable<Integer> {
             return 0;
 
         } catch (Exception e) {
-            System.err.println("Error inspecting Actuator: " + e.getMessage());
+            System.err.println(
+                    "Error inspecting Actuator: "
+                            + dev.jvmmcp.core.util.SensitiveDataRedactor.redact(e.getMessage()));
             return 1;
         }
     }
