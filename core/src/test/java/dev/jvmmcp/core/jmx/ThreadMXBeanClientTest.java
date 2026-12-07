@@ -789,6 +789,85 @@ class ThreadMXBeanClientTest {
     }
 
     @Test
+    @DisplayName("getTopCpuThreads falls back to per-thread reads when the batch arrays are short")
+    void shouldFallBackWhenBatchCpuArraysDoNotMatchTheThreadIds() throws Exception {
+        long currentId = Thread.currentThread().threadId();
+        long[] threadIds = {currentId};
+
+        ThreadMXBean standardBean = mock(ThreadMXBean.class);
+        var extendedBean = mock(com.sun.management.ThreadMXBean.class);
+        when(standardBean.isThreadCpuTimeSupported()).thenReturn(true);
+        when(standardBean.isThreadCpuTimeEnabled()).thenReturn(true);
+        when(standardBean.getAllThreadIds()).thenReturn(threadIds);
+        when(extendedBean.getThreadUserTime(threadIds)).thenReturn(new long[0]);
+        when(extendedBean.getThreadCpuTime(threadIds)).thenReturn(null);
+        when(standardBean.getThreadUserTime(currentId)).thenReturn(40L);
+        when(standardBean.getThreadCpuTime(currentId)).thenReturn(50L);
+        when(standardBean.getThreadInfo(threadIds, 10))
+                .thenReturn(
+                        new java.lang.management.ThreadInfo[] {
+                            ManagementFactory.getThreadMXBean().getThreadInfo(currentId, 10)
+                        });
+
+        try (org.mockito.MockedStatic<ManagementFactory> factory =
+                org.mockito.Mockito.mockStatic(ManagementFactory.class)) {
+            factory.when(
+                            () ->
+                                    ManagementFactory.newPlatformMXBeanProxy(
+                                            any(),
+                                            anyString(),
+                                            org.mockito.ArgumentMatchers.eq(ThreadMXBean.class)))
+                    .thenReturn(standardBean);
+            factory.when(
+                            () ->
+                                    ManagementFactory.newPlatformMXBeanProxy(
+                                            any(),
+                                            anyString(),
+                                            org.mockito.ArgumentMatchers.eq(
+                                                    com.sun.management.ThreadMXBean.class)))
+                    .thenReturn(extendedBean);
+
+            var result = threadClient.getTopCpuThreads(42L, 1);
+
+            assertThat(result)
+                    .singleElement()
+                    .satisfies(
+                            detail -> {
+                                assertThat(detail.threadId()).isEqualTo(currentId);
+                                assertThat(detail.cpuTimeNs()).isEqualTo(50L);
+                                assertThat(detail.userTimeNs()).isEqualTo(40L);
+                            });
+        }
+    }
+
+    @Test
+    @DisplayName("getThreadSummary counts nothing for a chunk the target answers with null")
+    void shouldSummarizeWhenThreadInfoChunkIsNull() throws Exception {
+        ThreadMXBean standardBean = mock(ThreadMXBean.class);
+        when(standardBean.getThreadCount()).thenReturn(2);
+        when(standardBean.getAllThreadIds()).thenReturn(new long[] {1, 2});
+        when(standardBean.getThreadInfo(new long[] {1, 2}, 0)).thenReturn(null);
+
+        try (org.mockito.MockedStatic<ManagementFactory> factory =
+                org.mockito.Mockito.mockStatic(ManagementFactory.class)) {
+            factory.when(
+                            () ->
+                                    ManagementFactory.newPlatformMXBeanProxy(
+                                            any(),
+                                            anyString(),
+                                            org.mockito.ArgumentMatchers.eq(ThreadMXBean.class)))
+                    .thenReturn(standardBean);
+
+            ThreadSummary summary = threadClient.getThreadSummary(42L);
+
+            assertThat(summary.runnableCount()).isZero();
+            assertThat(summary.blockedCount()).isZero();
+            assertThat(summary.waitingCount()).isZero();
+            assertThat(summary.timedWaitingCount()).isZero();
+        }
+    }
+
+    @Test
     @DisplayName("getTopCpuThreads returns an empty list when CPU-time monitoring is unsupported")
     void shouldReturnNoTopCpuThreadsWhenMonitoringUnsupported() throws Exception {
         java.lang.management.ThreadMXBean mockBean = mock(java.lang.management.ThreadMXBean.class);

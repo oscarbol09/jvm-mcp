@@ -45,6 +45,58 @@ class BoundedLineReaderTest {
     }
 
     @Test
+    @DisplayName("a CRLF line may hold maxBytes bytes of content, the same as an LF line")
+    void testCrlfLineAtTheLimit() throws Exception {
+        String payload = "x".repeat(16);
+        for (String terminator : new String[] {"\n", "\r\n"}) {
+            try (BoundedLineReader reader =
+                    new BoundedLineReader(
+                            new ByteArrayInputStream(
+                                    (payload + terminator + "next" + terminator)
+                                            .getBytes(StandardCharsets.UTF_8)),
+                            16,
+                            4)) {
+                assertThat(reader.readLine()).isEqualTo(payload);
+                assertThat(reader.readLine()).isEqualTo("next");
+                assertThat(reader.readLine()).isNull();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a line one byte over the limit is rejected with LF and with CRLF")
+    void testLineOverTheLimitIsRejectedWithEitherTerminator() throws Exception {
+        for (String terminator : new String[] {"\n", "\r\n"}) {
+            try (BoundedLineReader reader =
+                    new BoundedLineReader(
+                            new ByteArrayInputStream(
+                                    ("x".repeat(17) + terminator + "ok" + terminator)
+                                            .getBytes(StandardCharsets.UTF_8)),
+                            16,
+                            4,
+                            64)) {
+                assertThatThrownBy(reader::readLine).isInstanceOf(LineTooLargeException.class);
+                assertThat(reader.readLine()).isEqualTo("ok");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a carriage return at the limit that no newline follows is still over the limit")
+    void testCarriageReturnPastTheLimitWithoutNewline() throws Exception {
+        try (BoundedLineReader reader =
+                new BoundedLineReader(
+                        new ByteArrayInputStream(
+                                ("x".repeat(16) + "\rabc\nok\n").getBytes(StandardCharsets.UTF_8)),
+                        16,
+                        4,
+                        64)) {
+            assertThatThrownBy(reader::readLine).isInstanceOf(LineTooLargeException.class);
+            assertThat(reader.readLine()).isEqualTo("ok");
+        }
+    }
+
+    @Test
     @DisplayName("handles empty lines and lines reaching EOF without newline")
     void testEmptyLinesAndEofWithoutNewline() throws Exception {
         String input = "\n\nlast line";
@@ -313,6 +365,53 @@ class BoundedLineReaderTest {
         assertThatThrownBy(reader::readLine)
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("Stream closed");
+    }
+
+    @Test
+    @DisplayName(
+            "rejects malformed UTF-8 sequences with CharacterCodingException and preserves alignment")
+    void testRejectsMalformedUtf8Sequences() throws Exception {
+        byte[][] invalidPayloads = {
+            new byte[] {'a', (byte) 0xFF, '\n'},
+            new byte[] {'a', (byte) 0xC3, '\n'},
+            new byte[] {(byte) 0xC0, (byte) 0xAF, '\r', '\n'},
+            new byte[] {(byte) 0xED, (byte) 0xA0, (byte) 0x80, '\n'}
+        };
+
+        for (byte[] invalid : invalidPayloads) {
+            byte[] next = "ok\n".getBytes(StandardCharsets.UTF_8);
+            byte[] combined = new byte[invalid.length + next.length];
+            System.arraycopy(invalid, 0, combined, 0, invalid.length);
+            System.arraycopy(next, 0, combined, invalid.length, next.length);
+
+            try (BoundedLineReader reader =
+                    new BoundedLineReader(new ByteArrayInputStream(combined), 64, 4)) {
+                assertThatThrownBy(reader::readLine)
+                        .isInstanceOf(java.nio.charset.CharacterCodingException.class);
+                assertThat(reader.readLine()).isEqualTo("ok");
+                assertThat(reader.readLine()).isNull();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName(
+            "rejects malformed UTF-8 even at the maxBytes CRLF boundary and preserves valid UTF-8")
+    void testMalformedUtf8AtMaxBytesCrlfAndValidMultibyte() throws Exception {
+        byte[] badCrlfAtLimit = new byte[] {'a', 'b', (byte) 0xFF, '\r', '\n', 'o', 'k', '\n'};
+        try (BoundedLineReader reader =
+                new BoundedLineReader(new ByteArrayInputStream(badCrlfAtLimit), 3, 2)) {
+            assertThatThrownBy(reader::readLine)
+                    .isInstanceOf(java.nio.charset.CharacterCodingException.class);
+            assertThat(reader.readLine()).isEqualTo("ok");
+        }
+
+        String utf8 = "café-\uD83D\uDE00\n";
+        try (BoundedLineReader reader =
+                new BoundedLineReader(
+                        new ByteArrayInputStream(utf8.getBytes(StandardCharsets.UTF_8)), 64, 4)) {
+            assertThat(reader.readLine()).isEqualTo("café-\uD83D\uDE00");
+        }
     }
 
     /**

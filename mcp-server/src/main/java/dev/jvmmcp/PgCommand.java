@@ -137,7 +137,9 @@ public class PgCommand implements Callable<Integer> {
 
             return 0;
         } catch (Exception e) {
-            System.err.println("Error inspecting PostgreSQL database: " + e.getMessage());
+            System.err.println(
+                    "Error inspecting PostgreSQL database: "
+                            + dev.jvmmcp.core.util.SensitiveDataRedactor.redact(e.getMessage()));
             return 1;
         }
     }

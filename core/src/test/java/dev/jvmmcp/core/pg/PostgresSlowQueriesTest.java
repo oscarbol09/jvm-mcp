@@ -37,6 +37,7 @@ class PostgresSlowQueriesTest {
         when(connection.createStatement()).thenReturn(extensionCheck);
         when(extensionCheck.executeQuery(anyString())).thenReturn(extension);
         when(extension.next()).thenReturn(true);
+        when(extension.getString("schema_name")).thenReturn("public");
         when(connection.prepareStatement(anyString())).thenReturn(statement);
         when(statement.executeQuery()).thenReturn(results);
         pools =
@@ -99,6 +100,28 @@ class PostgresSlowQueriesTest {
                 .contains("ORDER BY compatible_total_time DESC LIMIT ?");
         verify(statement).setInt(1, 20);
         verify(statement).setQueryTimeout(10);
+    }
+
+    @Test
+    void usesExtensionSchemaForSlowQueryLookup() throws Exception {
+        when(extension.getString("schema_name")).thenReturn("extensions");
+
+        reader.findSlowQueries();
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        assertThat(sql.getValue()).contains("\"extensions\".pg_stat_statements pss");
+    }
+
+    @Test
+    void escapesQuotesInExtensionSchemaIdentifier() throws Exception {
+        when(extension.getString("schema_name")).thenReturn("odd\"schema");
+
+        reader.findSlowQueries();
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(connection).prepareStatement(sql.capture());
+        assertThat(sql.getValue()).contains("\"odd\"\"schema\".pg_stat_statements pss");
     }
 
     @ParameterizedTest

@@ -6,8 +6,9 @@ Only the latest release and active development branch receive security updates:
 
 | Version | Supported |
 | ------- | --------- |
-| 1.1.x   | Yes       |
-| 1.0.x   | Yes       |
+| 1.2.x   | Yes       |
+| 1.1.x   | No        |
+| 1.0.x   | No        |
 | < 1.0   | No        |
 
 ---
@@ -39,8 +40,8 @@ Only the latest release and active development branch receive security updates:
 4. **PostgreSQL JDBC Security & Schema Sanitization:**
    When executing database introspection tools (`inspect_pg_schema`, `find_missing_indexes`, `find_slow_queries`), connection strings and identifiers are strictly validated:
    - Must strictly begin with `jdbc:postgresql://`.
-   - Host must resolve to a valid loopback address (`localhost`, `127.0.0.1`, `::1`). Multi-host syntax and embedded userinfo are rejected.
-   - Disallowed driver connection parameters (e.g. `socketFactory`, `socketFactoryArg`, `sslrootcert`, `sslkey`, `sslpassword`, `options=`) are rejected to prevent arbitrary class loading or socket hijacking.
+   - Host must resolve to a valid loopback address (`localhost`, `127.0.0.1`, `::1`). Multi-host syntax, embedded userinfo and a `#` fragment (pgjdbc reads parameters after it) are rejected.
+   - Disallowed driver connection parameters (e.g. `socketFactory`, `socketFactoryArg`, `sslrootcert`, `sslkey`, `sslpassword`, `options=`) are rejected to prevent arbitrary class loading or socket hijacking. So are parameters that replace the connection target (`host`, `PGHOST`, `port`, `PGPORT`, `dbname`, `PGDBNAME`) and the `xmlFactoryFactory`, `jaasLogin`, `kerberosServerName` and `useSpnego` properties.
    - Target schema names are strictly validated against standard SQL identifier rules (`^[a-zA-Z_][a-zA-Z0-9_]*$`, max 63 characters) to eliminate SQL injection vectors.
    - SQL queries in slow query reports are sanitized to redact sensitive literals.
    - All statement executions enforce a strict 10-second JDBC query timeout (`setQueryTimeout(10)`).

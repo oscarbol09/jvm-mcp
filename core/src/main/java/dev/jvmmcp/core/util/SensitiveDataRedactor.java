@@ -18,7 +18,7 @@ public final class SensitiveDataRedactor {
      */
     private static final Pattern AUTHORIZATION_PATTERN =
             Pattern.compile(
-                    "(?i)(\\bauthorization[ \\t]*[:=][ \\t]*(?:bearer|basic)[ \\t]+)"
+                    "(?i)(\\bauthorization[\"']?[ \\t]*[:=][ \\t]*[\"']?(?:bearer|basic)[ \\t]+)"
                             + "[^\\s,;\"']+");
 
     private static final Pattern BEARER_PATTERN =
@@ -35,7 +35,10 @@ public final class SensitiveDataRedactor {
      * and deep-redaction map keys.
      */
     private static final Pattern JSON_SECRET_PATTERN =
-            Pattern.compile("(\"((?:[^\"\\\\]|\\\\.)*)\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\"");
+            Pattern.compile(
+                    "(\"((?:[^\"\\\\]|\\\\.)*)\"\\s*:\\s*)"
+                            + "(?:\"(?:[^\"\\\\]|\\\\.)*\"|-?[0-9][0-9.eE+-]*(?![A-Za-z0-9_])"
+                            + "|true(?![A-Za-z0-9_])|false(?![A-Za-z0-9_]))");
 
     /*
      * Capture an assignment key, then determine whether it contains a sensitive identifier.
@@ -48,7 +51,8 @@ public final class SensitiveDataRedactor {
                             + "(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[^'\"\\s,;&]+)");
 
     private static final Pattern JDBC_URL_PATTERN =
-            Pattern.compile("(?i)(jdbc:[a-z:]+://[^:]+:)([^@]+)@", Pattern.CASE_INSENSITIVE);
+            Pattern.compile(
+                    "(?i)(jdbc:[a-z:]+://[^\\s/:@]*:)([^\\s/]+)@", Pattern.CASE_INSENSITIVE);
 
     /*
      * Generic userinfo redaction for any scheme (mongodb, amqp, redis, postgres, https, ...).
@@ -228,6 +232,8 @@ public final class SensitiveDataRedactor {
         return SENSITIVE_KEY_PATTERN.matcher(normalized).find();
     }
 
+    private static final int MAX_REDACTION_DEPTH = 100;
+
     /**
      * Recursively traverses and sanitizes nested data structures (Maps, Lists, Sets, Strings,
      * Arrays). Set elements that become equal after redaction collapse into one element.
@@ -236,6 +242,11 @@ public final class SensitiveDataRedactor {
      * @return deep-sanitized clone of the object
      */
     public static Object redactDeep(Object obj) {
+        return redactDeep(obj, 0, new java.util.IdentityHashMap<>());
+    }
+
+    private static Object redactDeep(
+            Object obj, int depth, java.util.IdentityHashMap<Object, Boolean> activeAncestors) {
         if (obj == null) {
             return null;
         }
@@ -248,55 +259,75 @@ public final class SensitiveDataRedactor {
             return redact(sequence.toString());
         }
 
-        if (obj instanceof java.util.Map<?, ?> map) {
-            java.util.Map<Object, Object> copy = new java.util.LinkedHashMap<>();
+        boolean isComposite =
+                obj instanceof java.util.Map<?, ?>
+                        || obj instanceof java.util.List<?>
+                        || obj instanceof java.util.Set<?>
+                        || obj.getClass().isArray();
+        if (!isComposite) {
+            return obj;
+        }
 
-            for (java.util.Map.Entry<?, ?> entry : map.entrySet()) {
-                Object key = entry.getKey();
-                Object safeKey = key instanceof String sk ? redact(sk) : key;
-                Object val = entry.getValue();
+        if (activeAncestors.containsKey(obj)) {
+            return "[cyclic]";
+        }
+        if (depth >= MAX_REDACTION_DEPTH) {
+            throw new IllegalArgumentException(
+                    "Exceeded maximum redaction depth (" + MAX_REDACTION_DEPTH + ")");
+        }
 
-                if (key instanceof String sk && isSensitiveKeyName(sk)) {
-                    copy.put(safeKey, "***");
-                } else {
-                    copy.put(safeKey, redactDeep(val));
+        activeAncestors.put(obj, Boolean.TRUE);
+        try {
+            if (obj instanceof java.util.Map<?, ?> map) {
+                java.util.Map<Object, Object> copy = new java.util.LinkedHashMap<>();
+
+                for (java.util.Map.Entry<?, ?> entry : map.entrySet()) {
+                    Object key = entry.getKey();
+                    Object safeKey = key instanceof String sk ? redact(sk) : key;
+                    Object val = entry.getValue();
+
+                    if (key instanceof String sk && isSensitiveKeyName(sk)) {
+                        copy.put(safeKey, "***");
+                    } else {
+                        copy.put(safeKey, redactDeep(val, depth + 1, activeAncestors));
+                    }
                 }
+
+                return copy;
             }
 
-            return copy;
-        }
+            if (obj instanceof java.util.List<?> list) {
+                java.util.List<Object> copy = new java.util.ArrayList<>(list.size());
 
-        if (obj instanceof java.util.List<?> list) {
-            java.util.List<Object> copy = new java.util.ArrayList<>(list.size());
+                for (Object item : list) {
+                    copy.add(redactDeep(item, depth + 1, activeAncestors));
+                }
 
-            for (Object item : list) {
-                copy.add(redactDeep(item));
+                return copy;
             }
 
-            return copy;
-        }
+            if (obj instanceof java.util.Set<?> set) {
+                java.util.Set<Object> copy = new java.util.LinkedHashSet<>(set.size());
 
-        if (obj instanceof java.util.Set<?> set) {
-            java.util.Set<Object> copy = new java.util.LinkedHashSet<>(set.size());
+                for (Object item : set) {
+                    copy.add(redactDeep(item, depth + 1, activeAncestors));
+                }
 
-            for (Object item : set) {
-                copy.add(redactDeep(item));
+                return copy;
             }
 
-            return copy;
-        }
-
-        if (obj.getClass().isArray()) {
             int length = java.lang.reflect.Array.getLength(obj);
             java.util.List<Object> copy = new java.util.ArrayList<>(length);
 
             for (int i = 0; i < length; i++) {
-                copy.add(redactDeep(java.lang.reflect.Array.get(obj, i)));
+                copy.add(
+                        redactDeep(
+                                java.lang.reflect.Array.get(obj, i), depth + 1, activeAncestors));
             }
 
             return copy;
+        } finally {
+            activeAncestors.remove(obj);
         }
-
-        return obj;
     }
 }

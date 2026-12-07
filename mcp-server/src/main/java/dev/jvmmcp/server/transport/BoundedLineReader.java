@@ -4,6 +4,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -81,6 +85,9 @@ public class BoundedLineReader implements Closeable {
 
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(1024, maxBytes));
         int accumulatedBytes = 0;
+        // A '\r' just past maxBytes is held back: it belongs to the line terminator when a '\n'
+        // follows, so a CRLF line may hold maxBytes bytes of content, the same as an LF line.
+        boolean heldCarriageReturn = false;
 
         while (true) {
             if (bufferPos >= bufferCount) {
@@ -90,6 +97,11 @@ public class BoundedLineReader implements Closeable {
                     if (accumulatedBytes == 0) {
                         return null;
                     }
+                    if (heldCarriageReturn) {
+                        throw new LineTooLargeException(
+                                "Request line exceeds maximum limit of " + maxBytes + " bytes",
+                                maxBytes);
+                    }
                     return finishLine(out);
                 }
             }
@@ -97,11 +109,25 @@ public class BoundedLineReader implements Closeable {
             while (bufferPos < bufferCount) {
                 byte b = buffer[bufferPos++];
                 if (b == '\n') {
+                    if (heldCarriageReturn) {
+                        byte[] bytes = out.toByteArray();
+                        return decodeUtf8(bytes, bytes.length);
+                    }
                     return finishLine(out);
+                }
+                if (heldCarriageReturn) {
+                    drainOversizedLine();
+                    throw new LineTooLargeException(
+                            "Request line exceeds maximum limit of " + maxBytes + " bytes",
+                            maxBytes);
                 }
 
                 accumulatedBytes++;
                 if (accumulatedBytes > maxBytes) {
+                    if (b == '\r' && accumulatedBytes == maxBytes + 1) {
+                        heldCarriageReturn = true;
+                        continue;
+                    }
                     drainOversizedLine();
                     throw new LineTooLargeException(
                             "Request line exceeds maximum limit of " + maxBytes + " bytes",
@@ -113,13 +139,22 @@ public class BoundedLineReader implements Closeable {
         }
     }
 
-    private String finishLine(ByteArrayOutputStream out) {
+    private String finishLine(ByteArrayOutputStream out) throws CharacterCodingException {
         byte[] bytes = out.toByteArray();
         int len = bytes.length;
         if (len > 0 && bytes[len - 1] == '\r') {
             len--;
         }
-        return new String(bytes, 0, len, StandardCharsets.UTF_8);
+        return decodeUtf8(bytes, len);
+    }
+
+    private static String decodeUtf8(byte[] bytes, int len) throws CharacterCodingException {
+        CharsetDecoder decoder =
+                StandardCharsets.UTF_8
+                        .newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT);
+        return decoder.decode(ByteBuffer.wrap(bytes, 0, len)).toString();
     }
 
     /**

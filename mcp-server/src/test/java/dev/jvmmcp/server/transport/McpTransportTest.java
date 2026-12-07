@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
-import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,7 +62,7 @@ class McpTransportTest {
         McpDispatcher dispatcher =
                 new McpDispatcher(registry) {
                     @Override
-                    public Optional<Map<String, Object>> dispatch(String line) {
+                    public Optional<Object> dispatch(String line) {
                         throw new RuntimeException("Unexpected dispatcher fault");
                     }
                 };
@@ -151,5 +150,99 @@ class McpTransportTest {
         int exitCode = transport.start(in, (java.io.OutputStream) isoStream);
         assertThat(exitCode).isZero();
         assertThat(out.toString(StandardCharsets.UTF_8)).contains("\"result\":{}");
+    }
+
+    @Test
+    @DisplayName(
+            "start serializes non-empty JSON-RPC batch arrays and omits notification-only batches")
+    void testBatchTransportHandling() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry, "test-mcp", "1.0.0");
+        McpTransport transport = new McpTransport(dispatcher);
+
+        String input =
+                "[{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}]\n"
+                        + "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},"
+                        + "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"},"
+                        + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\"}]\n";
+        ByteArrayInputStream in = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        int exitCode = transport.start(in, out);
+        assertThat(exitCode).isZero();
+        String[] lines = out.toString(StandardCharsets.UTF_8).trim().split("\\R");
+        assertThat(lines).hasSize(1);
+        assertThat(lines[0])
+                .startsWith("[")
+                .contains("\"id\":1", "\"id\":2", "\"protocolVersion\"");
+    }
+
+    @Test
+    @DisplayName("start rejects non-RFC-8259 control whitespace with -32700 parse error")
+    void testNonJsonWhitespaceReturnsParseError() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry, "test-mcp", "1.0.0");
+        McpTransport transport = new McpTransport(dispatcher);
+
+        ByteArrayInputStream in =
+                new ByteArrayInputStream("\u000B\n".getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        int exitCode = transport.start(in, out);
+        assertThat(exitCode).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8).trim()).contains("-32700");
+    }
+
+    @Test
+    @DisplayName("rejects malformed UTF-8 lines with -32700 Parse error and keeps processing")
+    void testRejectsInvalidUtf8LineAndContinues() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry);
+        McpTransport transport = new McpTransport(dispatcher);
+
+        byte[] invalidLine = new byte[] {'{', (byte) 0xFF, '}', '\n'};
+        byte[] pingLine =
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n"
+                        .getBytes(StandardCharsets.UTF_8);
+        byte[] combined = new byte[invalidLine.length + pingLine.length];
+        System.arraycopy(invalidLine, 0, combined, 0, invalidLine.length);
+        System.arraycopy(pingLine, 0, combined, invalidLine.length, pingLine.length);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int exitCode = transport.start(new ByteArrayInputStream(combined), out);
+
+        assertThat(exitCode).isZero();
+        String output = out.toString(StandardCharsets.UTF_8);
+        assertThat(output).contains("-32700").contains("\"id\":2").contains("\"result\":{}");
+    }
+
+    @Test
+    @DisplayName("handles Error Throwables in worker thread and keeps serving subsequent requests")
+    void testWorkerThreadCatchesThrowableError() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher =
+                new McpDispatcher(registry) {
+                    @Override
+                    public Optional<Object> dispatch(String line) {
+                        if (line.contains("\"id\":1")) {
+                            throw new LinkageError("missing native library");
+                        }
+                        return super.dispatch(line);
+                    }
+                };
+        McpTransport transport = new McpTransport(dispatcher);
+
+        String input =
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+                        + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+        ByteArrayInputStream in = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        int exitCode = transport.start(in, (java.io.OutputStream) out);
+        assertThat(exitCode).isZero();
+        String output = out.toString(StandardCharsets.UTF_8);
+        assertThat(output)
+                .contains("-32603", "\"id\":1", "\"id\":2", "\"result\":{}")
+                .doesNotContain("missing native library");
     }
 }

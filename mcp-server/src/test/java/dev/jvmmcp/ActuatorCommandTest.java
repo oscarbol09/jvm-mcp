@@ -285,6 +285,33 @@ class ActuatorCommandTest {
     }
 
     @Test
+    @DisplayName("actuator command redacts credentials in the error it prints")
+    void shouldRedactCredentialsInErrors() {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+            ActuatorCommand command =
+                    new ActuatorCommand(
+                            (url, auth) -> {
+                                throw new IllegalStateException(
+                                        "connect failed: http://user:secret@localhost:8080/x");
+                            },
+                            key -> null);
+
+            int exitCode =
+                    new CommandLine(command).execute("--url", "http://localhost:8080", "health");
+
+            assertThat(exitCode).isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("Error inspecting Actuator")
+                    .doesNotContain("secret");
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @Test
     @DisplayName("actuator command fails on invalid auth combination")
     void shouldFailOnInvalidAuth() {
         ByteArrayOutputStream err = new ByteArrayOutputStream();

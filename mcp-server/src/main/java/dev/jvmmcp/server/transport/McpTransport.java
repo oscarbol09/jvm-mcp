@@ -5,9 +5,11 @@ import dev.jvmmcp.server.protocol.McpDispatcher;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
@@ -62,6 +64,12 @@ public class McpTransport {
                     String line;
                     try {
                         line = reader.readLine();
+                    } catch (CharacterCodingException e) {
+                        System.err.println(
+                                "[jvm-mcp] Request rejected: invalid UTF-8 byte sequence");
+                        sendResponse(
+                                out, dispatcher.formatParseError("Invalid UTF-8 byte sequence"));
+                        continue;
                     } catch (LineTooLargeException e) {
                         System.err.println("[jvm-mcp] Request rejected: " + e.getMessage());
                         sendResponse(
@@ -76,20 +84,21 @@ public class McpTransport {
                     if (line == null) {
                         break;
                     }
-                    if (line.trim().isEmpty()) {
+                    if (isJsonBlank(line)) {
                         continue;
                     }
                     final String requestLine = line;
                     executor.submit(
                             () -> {
                                 try {
-                                    Optional<Map<String, Object>> response =
-                                            dispatcher.dispatch(requestLine);
+                                    Optional<Object> response = dispatcher.dispatch(requestLine);
                                     response.ifPresent(resp -> sendResponse(out, resp));
-                                } catch (Exception e) {
+                                } catch (Throwable t) {
                                     System.err.println(
-                                            "[jvm-mcp] Error processing request: "
-                                                    + e.getMessage());
+                                            "[jvm-mcp] Error processing request ("
+                                                    + t.getClass().getSimpleName()
+                                                    + "): "
+                                                    + t.getMessage());
                                     sendResponse(out, recoverFailure(requestLine));
                                 }
                             });
@@ -116,16 +125,17 @@ public class McpTransport {
         return 0;
     }
 
-    public void sendResponse(PrintStream out, Map<String, Object> response) {
+    public void sendResponse(PrintStream out, Object response) {
         if (response == null) {
             return;
         }
         String frame;
         try {
             frame = SimpleJson.toJson(response);
-        } catch (Exception e) {
+        } catch (Throwable t) {
             System.err.println("[jvm-mcp] Failed to serialize response");
-            frame = SimpleJson.toJson(internalError(validId(response.get("id"))));
+            Object id = response instanceof Map<?, ?> map ? validId(map.get("id")) : null;
+            frame = SimpleJson.toJson(internalError(id));
         }
         try {
             synchronized (responseLock) {
@@ -135,17 +145,33 @@ public class McpTransport {
                     System.err.println("[jvm-mcp] Failed to write response");
                 }
             }
-        } catch (Exception e) {
+        } catch (Throwable t) {
             System.err.println("[jvm-mcp] Failed to write response");
         }
     }
 
-    private Map<String, Object> recoverFailure(String line) {
+    private Object recoverFailure(String line) {
         Object parsed;
         try {
             parsed = SimpleJson.parse(line);
         } catch (IllegalArgumentException e) {
             return dispatcher.formatParseError("Malformed JSON");
+        }
+        if (parsed instanceof List<?> batch) {
+            if (batch.isEmpty()) {
+                return dispatcher.formatInvalidRequest(
+                        null, "Invalid Request: batch array cannot be empty");
+            }
+            boolean expectsResponse =
+                    batch.stream()
+                            .anyMatch(
+                                    item ->
+                                            !(item instanceof Map<?, ?> m)
+                                                    || m.containsKey("id")
+                                                    || !"2.0".equals(m.get("jsonrpc"))
+                                                    || !(m.get("method") instanceof String method)
+                                                    || method.isBlank());
+            return expectsResponse ? internalError(null) : null;
         }
         if (!(parsed instanceof Map<?, ?> request)) {
             return dispatcher.formatInvalidRequest(null, "Invalid Request");
@@ -160,6 +186,16 @@ public class McpTransport {
             return dispatcher.formatInvalidRequest(id, "Invalid Request");
         }
         return request.containsKey("id") ? internalError(id) : null;
+    }
+
+    private static boolean isJsonBlank(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static Object validId(Object id) {

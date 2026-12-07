@@ -71,7 +71,15 @@ class SimpleJsonPropertyTest {
                 "[1, 2, ",
                 "{\"broken\": [1, 2}",
                 "true false",
-                "null null");
+                "null null",
+                "{\"n\":1e500}",
+                "\u000B{\"k\":1}");
+    }
+
+    @Property
+    void anyStringIncludingSurrogatesRoundTripsThroughToJsonAndParse(@ForAll String arbitrary) {
+        String json = SimpleJson.toJson(Map.of("v", arbitrary));
+        assertThat(SimpleJson.parseObject(json)).containsEntry("v", arbitrary);
     }
 
     private static String escapeJson(String raw) {

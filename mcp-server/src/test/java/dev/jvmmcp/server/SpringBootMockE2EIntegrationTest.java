@@ -192,7 +192,7 @@ class SpringBootMockE2EIntegrationTest {
               }
             }
             """;
-        Optional<Map<String, Object>> initOpt = dispatcher.dispatch(initRequest);
+        Optional<Map<String, Object>> initOpt = dispatchObject(dispatcher, initRequest);
         assertThat(initOpt).isPresent();
         Map<String, Object> initResp = initOpt.get();
         assertThat(initResp.get("id")).isEqualTo(1);
@@ -200,12 +200,18 @@ class SpringBootMockE2EIntegrationTest {
         Map<String, Object> initResult = (Map<String, Object>) initResp.get("result");
         assertThat(initResult.get("protocolVersion")).isEqualTo("2024-11-05");
 
+        assertThat(
+                        dispatcher.dispatch(
+                                "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}"))
+                .isEmpty();
+        assertThat(dispatcher.isInitialized()).isTrue();
+
         // 2. Tools list
         String listRequest =
                 """
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
             """;
-        Optional<Map<String, Object>> listOpt = dispatcher.dispatch(listRequest);
+        Optional<Map<String, Object>> listOpt = dispatchObject(dispatcher, listRequest);
         assertThat(listOpt).isPresent();
         @SuppressWarnings("unchecked")
         Map<String, Object> listResult = (Map<String, Object>) listOpt.get().get("result");
@@ -240,7 +246,7 @@ class SpringBootMockE2EIntegrationTest {
             """,
                         serverBaseUrl);
 
-        Optional<Map<String, Object>> callOpt = dispatcher.dispatch(callRequest);
+        Optional<Map<String, Object>> callOpt = dispatchObject(dispatcher, callRequest);
         assertThat(callOpt).isPresent();
         Map<String, Object> resp = callOpt.get();
         assertThat(resp.get("id")).isEqualTo(10);
@@ -281,7 +287,7 @@ class SpringBootMockE2EIntegrationTest {
             """,
                         serverBaseUrl);
 
-        Optional<Map<String, Object>> callOpt = dispatcher.dispatch(callRequest);
+        Optional<Map<String, Object>> callOpt = dispatchObject(dispatcher, callRequest);
         assertThat(callOpt).isPresent();
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) callOpt.get().get("result");
@@ -354,7 +360,7 @@ class SpringBootMockE2EIntegrationTest {
               }
             }
             """;
-        Optional<Map<String, Object>> listOpt = dispatcher.dispatch(listBeansCall);
+        Optional<Map<String, Object>> listOpt = dispatchObject(dispatcher, listBeansCall);
         assertThat(listOpt).isPresent();
         @SuppressWarnings("unchecked")
         Map<String, Object> listResult = (Map<String, Object>) listOpt.get().get("result");
@@ -379,7 +385,7 @@ class SpringBootMockE2EIntegrationTest {
               }
             }
             """;
-        Optional<Map<String, Object>> getOpt = dispatcher.dispatch(getBeanCall);
+        Optional<Map<String, Object>> getOpt = dispatchObject(dispatcher, getBeanCall);
         assertThat(getOpt).isPresent();
         @SuppressWarnings("unchecked")
         Map<String, Object> getResult = (Map<String, Object>) getOpt.get().get("result");
@@ -404,7 +410,7 @@ class SpringBootMockE2EIntegrationTest {
               }
             }
             """;
-        Optional<Map<String, Object>> missingOpt = dispatcher.dispatch(getMissingBeanCall);
+        Optional<Map<String, Object>> missingOpt = dispatchObject(dispatcher, getMissingBeanCall);
         assertThat(missingOpt).isPresent();
         @SuppressWarnings("unchecked")
         Map<String, Object> missingResult = (Map<String, Object>) missingOpt.get().get("result");
@@ -413,5 +419,11 @@ class SpringBootMockE2EIntegrationTest {
         List<Map<String, Object>> missingContent =
                 (List<Map<String, Object>>) missingResult.get("content");
         assertThat(missingContent.get(0).get("text").toString()).contains("Bean not found");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Optional<Map<String, Object>> dispatchObject(
+            McpDispatcher dispatcher, String line) {
+        return dispatcher.dispatch(line).map(value -> (Map<String, Object>) value);
     }
 }

@@ -23,6 +23,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.regex.Pattern;
 
 public class PostgresSchemaReader implements AutoCloseable {
 
@@ -36,17 +37,26 @@ public class PostgresSchemaReader implements AutoCloseable {
     private static final int QUERY_TIMEOUT_SECONDS = 10;
 
     // pgjdbc connection properties that load arbitrary classes, read local files, or override the
-    // connection from local service files. Matched against the lower-cased parameter key.
+    // connection (its host, port or database, or a local service file). Matched against the
+    // lower-cased parameter key.
     private static final Set<String> DANGEROUS_PARAMETERS =
             Set.of(
                     "allowencodingchanges",
                     "authenticationpluginclassname",
                     "classloaderstrategy",
+                    "dbname",
                     "gsslib",
+                    "host",
                     "jaasapplicationname",
+                    "jaaslogin",
+                    "kerberosservername",
                     "loggerfile",
                     "loggerlevel",
                     "options",
+                    "pgdbname",
+                    "pghost",
+                    "pgport",
+                    "port",
                     "service",
                     "socketfactory",
                     "socketfactoryarg",
@@ -58,7 +68,9 @@ public class PostgresSchemaReader implements AutoCloseable {
                     "sslpassword",
                     "sslpasswordcallback",
                     "sslrootcert",
-                    "sspiserviceclass");
+                    "sspiserviceclass",
+                    "usespnego",
+                    "xmlfactoryfactory");
 
     // LRU Cache for DataSources to prevent connection leaks across different databases
     private static final Map<String, HikariDataSource> DATA_SOURCES =
@@ -125,6 +137,13 @@ public class PostgresSchemaReader implements AutoCloseable {
         } catch (Exception e) {
             throw new IllegalArgumentException(
                     "Malformed PostgreSQL JDBC URL: " + e.getMessage(), e);
+        }
+
+        // pgjdbc does not treat '#' as a fragment delimiter, so anything after it is still read
+        // as connection parameters while URI.getRawQuery() ignores it.
+        if (uri.getRawFragment() != null) {
+            throw new IllegalArgumentException(
+                    "Security Protection: JDBC URL fragments ('#') are prohibited");
         }
 
         if (uri.getUserInfo() != null) {
@@ -570,18 +589,23 @@ public class PostgresSchemaReader implements AutoCloseable {
      */
     public SlowQueryAnalysis findSlowQueries(int limit) throws SQLException {
         int effectiveLimit = slowQueryLimit(limit);
-        boolean hasExtension = false;
+        String extensionSchema = null;
         try (Connection conn = getConnection()) {
             try (Statement stmt = conn.createStatement()) {
                 stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
-                hasExtension =
+                extensionSchema =
                         executeCancellable(
                                 stmt,
                                 () -> {
                                     try (ResultSet rs =
                                             stmt.executeQuery(
-                                                    "SELECT 1 FROM pg_extension WHERE extname = 'pg_stat_statements'")) {
-                                        return rs.next();
+                                                    """
+                                                    SELECT n.nspname AS schema_name
+                                                    FROM pg_extension e
+                                                    JOIN pg_namespace n ON n.oid = e.extnamespace
+                                                    WHERE e.extname = 'pg_stat_statements'
+                                                    """)) {
+                                        return rs.next() ? rs.getString("schema_name") : null;
                                     }
                                 });
             } catch (SQLException e) {
@@ -594,9 +618,10 @@ public class PostgresSchemaReader implements AutoCloseable {
                         e);
             }
 
-            if (!hasExtension) {
+            if (extensionSchema == null) {
                 return new SlowQueryAnalysis(false, List.of());
             }
+            String quotedExtensionSchema = quoteIdentifier(extensionSchema);
 
             // Universal JSON-based query bypassing parse-time column validation for backward
             // compatibility (PG 12 / 13+)
@@ -622,13 +647,14 @@ public class PostgresSchemaReader implements AutoCloseable {
                     ) AS compatible_max_time,
                     rows
                 FROM
-                    pg_stat_statements pss
+                    %s.pg_stat_statements pss
                 WHERE
                     dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
                 ORDER BY
                     compatible_total_time DESC
                 LIMIT ?
-                """;
+                """
+                            .formatted(quotedExtensionSchema);
             List<SlowQueryInfo> slowQueries;
             try (PreparedStatement stmt = conn.prepareStatement(sql)) {
                 stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
@@ -668,6 +694,13 @@ public class PostgresSchemaReader implements AutoCloseable {
         return Math.clamp(limit, 1, MAX_SLOW_QUERY_LIMIT);
     }
 
+    private static String quoteIdentifier(String identifier) throws SQLException {
+        if (identifier.isEmpty() || identifier.indexOf('\0') >= 0) {
+            throw new SQLException("Invalid pg_stat_statements schema identifier");
+        }
+        return "\"" + identifier.replace("\"", "\"\"") + "\"";
+    }
+
     // pg_class.reltuples is -1 until ANALYZE or VACUUM. Callers treat the value as a count.
     static long nonNegativeRowEstimate(long estimate) {
         return Math.max(0L, estimate);
@@ -678,8 +711,19 @@ public class PostgresSchemaReader implements AutoCloseable {
         // Redact literals in password statements, then every credential pattern the other
         // tool outputs are scrubbed for (bearer and basic tokens, API keys, JWTs, JDBC URLs).
         String sanitized =
-                query.replaceAll(
-                        "(?i)(password\\s*(?:=\\s*)?|identified\\s+by\\s*)'[^']*'", "$1'***'");
+                PASSWORD_LITERAL.matcher(query).replaceAll(match -> match.group(1) + "'***'");
         return SensitiveDataRedactor.redact(sanitized);
     }
+
+    // The literal after PASSWORD or IDENTIFIED BY: a quoted string whose quote is escaped by
+    // doubling it ('p''w'), an E'...' string with backslash escapes, or a dollar-quoted string
+    // ($$pw$$, $tag$pw$tag$). Group 1 is the keyword that is kept.
+    private static final Pattern PASSWORD_LITERAL =
+            Pattern.compile(
+                    "(password\\s*(?:=\\s*)?|identified\\s+by\\s*)"
+                            + "(?:E'(?:''|\\\\.|[^'\\\\])*'"
+                            + "|'(?:''|[^'])*'"
+                            + "|\\$\\$.*?\\$\\$"
+                            + "|\\$([A-Za-z_][A-Za-z0-9_]*)\\$.*?\\$\\2\\$)",
+                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 }

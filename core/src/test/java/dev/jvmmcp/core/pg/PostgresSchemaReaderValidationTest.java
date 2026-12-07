@@ -94,6 +94,21 @@ class PostgresSchemaReaderValidationTest {
     @ParameterizedTest
     @ValueSource(
             strings = {
+                "jdbc:postgresql://localhost:5432/db?applicationName=ok#&socketFactory=com.evil.EvilFactory",
+                "jdbc:postgresql://localhost:5432/db?applicationName=ok#&PGHOST=169.254.169.254",
+                "jdbc:postgresql://localhost:5432/db#",
+                "jdbc:postgresql://localhost:5432/db#section"
+            })
+    @DisplayName("A '#' fragment must be rejected, pgjdbc still reads parameters after it")
+    void shouldRejectFragments(String url) {
+        assertThatThrownBy(() -> PostgresSchemaReader.validateJdbcUrl(url))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("fragments");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
                 "jdbc:postgresql://localhost:5432/db?authenticationPluginClassName=com.evil.Plugin",
                 "jdbc:postgresql://localhost:5432/db?sslhostnameverifier=com.evil.Verifier",
                 "jdbc:postgresql://localhost:5432/db?sslpassword=correct-horse",
@@ -101,7 +116,16 @@ class PostgresSchemaReaderValidationTest {
                 "jdbc:postgresql://localhost:5432/db?jaasApplicationName=evil",
                 "jdbc:postgresql://localhost:5432/db?gsslib=evil",
                 "jdbc:postgresql://localhost:5432/db?sspiServiceClass=evil",
-                "jdbc:postgresql://localhost:5432/db?classLoaderStrategy=com.evil.Strategy"
+                "jdbc:postgresql://localhost:5432/db?classLoaderStrategy=com.evil.Strategy",
+                "jdbc:postgresql://localhost:5432/db?xmlFactoryFactory=com.evil.GadgetFactory",
+                "jdbc:postgresql://localhost:5432/db?jaasLogin=true",
+                "jdbc:postgresql://localhost:5432/db?kerberosServerName=attacker",
+                "jdbc:postgresql://localhost:5432/db?useSpnego=true",
+                "jdbc:postgresql://localhost:5432/db?PGHOST=169.254.169.254",
+                "jdbc:postgresql://localhost:5432/db?host=10.0.0.5&port=5432",
+                "jdbc:postgresql://localhost:5432/db?PGPORT=5433",
+                "jdbc:postgresql://localhost:5432/db?PGDBNAME=other",
+                "jdbc:postgresql://localhost:5432/db?dbname=other"
             })
     @DisplayName("pgjdbc properties that load classes or override the connection are rejected")
     void shouldRejectAdditionalDangerousParameters(String url) {
@@ -213,6 +237,35 @@ class PostgresSchemaReaderValidationTest {
         assertThatThrownBy(() -> PostgresSchemaReader.validateSchemaName(invalidSchema))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid schema name");
+    }
+
+    @Test
+    @DisplayName("sanitizeQuery redacts password literals with escaped quotes and dollar quoting")
+    void shouldRedactEscapedAndDollarQuotedPasswordLiterals() {
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER USER alice WITH PASSWORD 'p''secret123'"))
+                .isEqualTo("ALTER USER alice WITH PASSWORD '***'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER USER alice WITH PASSWORD E'p\\'secret123' VALID UNTIL 'infinity'"))
+                .isEqualTo("ALTER USER alice WITH PASSWORD '***' VALID UNTIL 'infinity'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "ALTER USER alice WITH PASSWORD $$supersecret123$$"))
+                .isEqualTo("ALTER USER alice WITH PASSWORD '***'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "CREATE ROLE bob PASSWORD $pw$hunter2$pw$"))
+                .isEqualTo("CREATE ROLE bob PASSWORD '***'");
+        org.assertj.core.api.Assertions.assertThat(
+                        PostgresSchemaReader.sanitizeQuery(
+                                "CREATE ROLE bob PASSWORD $pw$it's a 'quoted' $$ secret$pw$ LOGIN"))
+                .isEqualTo("CREATE ROLE bob PASSWORD '***' LOGIN");
+        // A bind parameter is not a literal: nothing to redact.
+        String parameter = "ALTER USER alice WITH PASSWORD $1";
+        org.assertj.core.api.Assertions.assertThat(PostgresSchemaReader.sanitizeQuery(parameter))
+                .isEqualTo(parameter);
     }
 
     @Test

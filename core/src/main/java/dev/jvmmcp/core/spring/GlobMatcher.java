@@ -17,18 +17,61 @@ public final class GlobMatcher {
         if (globPattern.length() > 256) {
             return false;
         }
-        Pattern pattern = compileGlob(globPattern);
-        return pattern.matcher(text).matches();
+        return globMatches(text, globPattern);
+    }
+
+    /**
+     * Matches without a regular expression: a regex built from a glob backtracks exponentially on
+     * alternating wildcards and literals, and {@code Matcher.matches()} cannot be interrupted. The
+     * two-pointer walk below is O(text x pattern) and mirrors the regex that {@link
+     * #compileGlob(String)} builds: {@code *} and {@code ?} consume any character including line
+     * terminators, and letters compare case-insensitively in ASCII only.
+     */
+    private static boolean globMatches(String text, String glob) {
+        int[] t = text.codePoints().toArray();
+        int[] g = glob.codePoints().toArray();
+        int ti = 0;
+        int gi = 0;
+        int star = -1;
+        int mark = 0;
+        while (ti < t.length) {
+            if (gi < g.length && g[gi] == '*') {
+                star = gi++;
+                mark = ti;
+            } else if (gi < g.length && (g[gi] == '?' || sameAsciiIgnoreCase(g[gi], t[ti]))) {
+                gi++;
+                ti++;
+            } else if (star >= 0) {
+                gi = star + 1;
+                ti = ++mark;
+            } else {
+                return false;
+            }
+        }
+        while (gi < g.length && g[gi] == '*') {
+            gi++;
+        }
+        return gi == g.length;
+    }
+
+    private static boolean sameAsciiIgnoreCase(int a, int b) {
+        return a == b
+                || (a < 128 && b < 128 && Character.toLowerCase(a) == Character.toLowerCase(b));
+    }
+
+    /** Rejects a glob that is too long to be a sensible filter. */
+    public static void requireSupportedLength(String globPattern) {
+        if (globPattern != null && globPattern.length() > 256) {
+            throw new IllegalArgumentException(
+                    "Glob pattern exceeds maximum length of 256 characters");
+        }
     }
 
     public static Pattern compileGlob(String globPattern) {
         if (globPattern == null) {
             return Pattern.compile(".*");
         }
-        if (globPattern.length() > 256) {
-            throw new IllegalArgumentException(
-                    "Glob pattern exceeds maximum length of 256 characters");
-        }
+        requireSupportedLength(globPattern);
         StringBuilder regex = new StringBuilder("^");
         boolean lastWasStar = false;
         for (int i = 0; i < globPattern.length(); i++) {

@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
@@ -33,6 +34,7 @@ public final class FrameworkDetector {
         if (moduleSeparator >= 0) {
             normalizedClassName = normalizedClassName.substring(moduleSeparator + 1);
         }
+        String normalizedClassName = className.toLowerCase(Locale.ROOT);
 
         if (normalizedClassName.startsWith("org.springframework.boot.")) {
             return Framework.SPRING_BOOT;
@@ -126,7 +128,7 @@ public final class FrameworkDetector {
         // Preserve support for process metadata that contains only a jar path.
         String launchTarget = command;
         String jarPath = firstCommandToken(launchTarget);
-        return jarPath.toLowerCase().endsWith(".jar") ? jarPath : null;
+        return jarPath.toLowerCase(Locale.ROOT).endsWith(".jar") ? jarPath : null;
     }
 
     private static boolean isJavaLauncher(String token) {

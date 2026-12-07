@@ -418,4 +418,70 @@ class SensitiveDataRedactorTest {
         assertThat(SensitiveDataRedactor.redact("-----BEGIN CERTIFICATE-----\npublic"))
                 .isEqualTo("-----BEGIN CERTIFICATE-----\npublic");
     }
+
+    @Test
+    @DisplayName("redactDeep terminates safely on cyclic graphs and excessive nesting depth")
+    @SuppressWarnings("unchecked")
+    void testDeepRedactionHandlesCyclesAndExcessiveDepth() {
+        Map<String, Object> cyclic = new LinkedHashMap<>();
+        cyclic.put("token", "secret123");
+        cyclic.put("self", cyclic);
+
+        Map<String, Object> redactedCyclic =
+                (Map<String, Object>) SensitiveDataRedactor.redactDeep(cyclic);
+        assertThat(redactedCyclic.get("token")).isEqualTo("***");
+        assertThat(redactedCyclic.get("self")).isEqualTo("[cyclic]");
+
+        // Shared non-cyclic DAG references must still be traversed normally.
+        Map<String, Object> shared = Map.of("password", "hunter2");
+        List<Object> dag = List.of(shared, shared);
+        List<Object> redactedDag = (List<Object>) SensitiveDataRedactor.redactDeep(dag);
+        assertThat(redactedDag)
+                .containsExactly(Map.of("password", "***"), Map.of("password", "***"));
+
+        Object deep = "ok";
+        for (int i = 0; i < 150; i++) {
+            deep = List.of(deep);
+        }
+        Object deepInput = deep;
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> SensitiveDataRedactor.redactDeep(deepInput))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("depth");
+    }
+
+    @Test
+    @DisplayName("Redacts Authorization values written as JSON properties, any token case")
+    void testJsonAuthorizationHeaders() {
+        assertThat(SensitiveDataRedactor.redact("{\"Authorization\": \"Bearer supersecrettoken\"}"))
+                .isEqualTo("{\"Authorization\": \"Bearer ***\"}");
+        assertThat(SensitiveDataRedactor.redact("{\"authorization\":\"Basic YTpi\"}"))
+                .isEqualTo("{\"authorization\":\"Basic ***\"}");
+    }
+
+    @Test
+    @DisplayName("Redacts numeric and boolean JSON values of sensitive keys only")
+    void testNumericJsonSecrets() {
+        assertThat(SensitiveDataRedactor.redact("{\"pin\": 123456, \"authToken\": 987654321}"))
+                .isEqualTo("{\"pin\": \"***\", \"authToken\": \"***\"}");
+        assertThat(SensitiveDataRedactor.redact("{\"password\": true}"))
+                .isEqualTo("{\"password\": \"***\"}");
+        String ordinary = "{\"count\": 42, \"ratio\": 0.5e-3, \"enabled\": true, \"tokenizer\": 7}";
+        assertThat(SensitiveDataRedactor.redact(ordinary)).isEqualTo(ordinary);
+    }
+
+    @Test
+    @DisplayName("JDBC URL redaction stops at the URL: an unrelated '@' later in the text is kept")
+    void testJdbcUrlRedactionStaysInsideTheUrl() {
+        String plain = "jdbc:postgresql://localhost:5432/db user=alice contact=ops@example.com";
+        assertThat(SensitiveDataRedactor.redact(plain)).isEqualTo(plain);
+        assertThat(
+                        SensitiveDataRedactor.redact(
+                                "jdbc:postgresql://admin:p@ss123@localhost:5432/db"))
+                .isEqualTo("jdbc:postgresql://admin:***@localhost:5432/db");
+        assertThat(
+                        SensitiveDataRedactor.redact(
+                                "jdbc:mysql://root:hunter2@db:3306/app ping ops@example.com"))
+                .isEqualTo("jdbc:mysql://root:***@db:3306/app ping ops@example.com");
+    }
 }

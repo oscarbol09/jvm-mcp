@@ -74,6 +74,41 @@ function Test-PathNormalizationHelpers {
     Assert-Condition ((Get-NormalizedPathEntry $rootPath) -eq $rootPath) "$ScriptPath changed a filesystem root while normalizing."
 }
 
+function Test-AdvisoryDoctorHelper {
+    param([string]$ScriptPath, [string]$TempDirectory)
+
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+        $ScriptPath,
+        [ref]$tokens,
+        [ref]$parseErrors
+    )
+    Assert-Condition ($parseErrors.Count -eq 0) "$ScriptPath has PowerShell parse errors: $parseErrors"
+
+    $functionAst = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq "Invoke-AdvisoryDoctor"
+    }, $true)
+    Assert-Condition ($null -ne $functionAst) "$ScriptPath is missing Invoke-AdvisoryDoctor."
+    . ([scriptblock]::Create($functionAst.Extent.Text))
+
+    $doctorScript = Join-Path $TempDirectory "doctor-fails.cmd"
+    Set-Content -LiteralPath $doctorScript -Value "@exit /b 1" -Encoding ASCII
+    $previousNativePreference = $PSNativeCommandUseErrorActionPreference
+    $previousExitCode = $global:LASTEXITCODE
+    try {
+        $PSNativeCommandUseErrorActionPreference = $true
+        $doctorOutput = Invoke-AdvisoryDoctor -ExecutablePath $doctorScript 6>&1
+        Assert-Condition ($global:LASTEXITCODE -eq 0) "Invoke-AdvisoryDoctor did not clear the caller's exit code."
+        Assert-Condition (($doctorOutput | Out-String) -match "Doctor check failed; continuing installation.") "Invoke-AdvisoryDoctor did not report the failed doctor check."
+    } finally {
+        $PSNativeCommandUseErrorActionPreference = $previousNativePreference
+        $global:LASTEXITCODE = $previousExitCode
+    }
+}
+
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("jvm-mcp-installer-test-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
 
@@ -94,6 +129,8 @@ try {
     foreach ($scriptPath in @($InstallScript, $UninstallScript)) {
         Test-PathNormalizationHelpers -ScriptPath $scriptPath -InstallDir $normalizationTarget
     }
+
+    Test-AdvisoryDoctorHelper -ScriptPath $InstallScript -TempDirectory $tempRoot
 
     foreach ($scriptPath in @($InstallScript, $UninstallScript)) {
         $scriptName = [System.IO.Path]::GetFileName($scriptPath)
