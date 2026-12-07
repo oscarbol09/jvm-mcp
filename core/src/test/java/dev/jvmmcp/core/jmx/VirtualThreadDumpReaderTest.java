@@ -717,5 +717,12 @@ class VirtualThreadDumpReaderTest {
         ThreadStackFrame frameNoParen = ThreadStackFrame.parse("MalformedStringWithoutParentheses");
         assertThat(frameNoParen.className()).isEqualTo("Unknown");
         assertThat(frameNoParen.methodName()).isEqualTo("MalformedStringWithoutParentheses");
+
+        ThreadStackFrame emptyLoaderFrame =
+                ThreadStackFrame.parse("my-loader//com.example.Worker.run(Worker.java:12)");
+        assertThat(emptyLoaderFrame.className()).isEqualTo("com.example.Worker");
+        assertThat(emptyLoaderFrame.methodName()).isEqualTo("run");
+        assertThat(emptyLoaderFrame.fileName()).isEqualTo("Worker.java");
+        assertThat(emptyLoaderFrame.lineNumber()).isEqualTo(12);
     }
 }
