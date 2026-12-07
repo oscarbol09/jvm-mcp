@@ -91,6 +91,9 @@ class FrameworkDetectorTest {
     @DisplayName("Should detect frameworks from modular main class descriptors")
     void shouldDetectModularMainClass(String mainClass, Framework expected) {
         assertThat(FrameworkDetector.detect("java -m " + mainClass, mainClass)).isEqualTo(expected);
+    }
+
+    @Test
     @ResourceLock("java.util.Locale")
     void shouldDetectMicronautInTurkishLocale() {
         Locale original = Locale.getDefault();

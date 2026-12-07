@@ -29,12 +29,12 @@ public final class FrameworkDetector {
         if (className.isEmpty()) {
             className = firstCommandToken(displayName);
         }
-        String normalizedClassName = className.toLowerCase();
+
+        String normalizedClassName = className.toLowerCase(Locale.ROOT);
         int moduleSeparator = normalizedClassName.indexOf('/');
         if (moduleSeparator >= 0) {
             normalizedClassName = normalizedClassName.substring(moduleSeparator + 1);
         }
-        String normalizedClassName = className.toLowerCase(Locale.ROOT);
 
         if (normalizedClassName.startsWith("org.springframework.boot.")) {
             return Framework.SPRING_BOOT;
@@ -126,13 +126,13 @@ public final class FrameworkDetector {
         }
 
         // Preserve support for process metadata that contains only a jar path.
-        String launchTarget = command;
-        String jarPath = firstCommandToken(launchTarget);
+        String jarPath = firstCommandToken(command);
         return jarPath.toLowerCase(Locale.ROOT).endsWith(".jar") ? jarPath : null;
     }
 
     private static boolean isJavaLauncher(String token) {
-        String name = token.substring(Math.max(token.lastIndexOf('/'), token.lastIndexOf('\\')) + 1);
+        String name =
+                token.substring(Math.max(token.lastIndexOf('/'), token.lastIndexOf('\\')) + 1);
         return name.equalsIgnoreCase("java") || name.equalsIgnoreCase("java.exe");
     }
 
