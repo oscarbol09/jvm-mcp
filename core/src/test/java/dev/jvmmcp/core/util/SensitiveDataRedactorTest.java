@@ -449,4 +449,39 @@ class SensitiveDataRedactorTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("depth");
     }
+
+    @Test
+    @DisplayName("Redacts Authorization values written as JSON properties, any token case")
+    void testJsonAuthorizationHeaders() {
+        assertThat(SensitiveDataRedactor.redact("{\"Authorization\": \"Bearer supersecrettoken\"}"))
+                .isEqualTo("{\"Authorization\": \"Bearer ***\"}");
+        assertThat(SensitiveDataRedactor.redact("{\"authorization\":\"Basic YTpi\"}"))
+                .isEqualTo("{\"authorization\":\"Basic ***\"}");
+    }
+
+    @Test
+    @DisplayName("Redacts numeric and boolean JSON values of sensitive keys only")
+    void testNumericJsonSecrets() {
+        assertThat(SensitiveDataRedactor.redact("{\"pin\": 123456, \"authToken\": 987654321}"))
+                .isEqualTo("{\"pin\": \"***\", \"authToken\": \"***\"}");
+        assertThat(SensitiveDataRedactor.redact("{\"password\": true}"))
+                .isEqualTo("{\"password\": \"***\"}");
+        String ordinary = "{\"count\": 42, \"ratio\": 0.5e-3, \"enabled\": true, \"tokenizer\": 7}";
+        assertThat(SensitiveDataRedactor.redact(ordinary)).isEqualTo(ordinary);
+    }
+
+    @Test
+    @DisplayName("JDBC URL redaction stops at the URL: an unrelated '@' later in the text is kept")
+    void testJdbcUrlRedactionStaysInsideTheUrl() {
+        String plain = "jdbc:postgresql://localhost:5432/db user=alice contact=ops@example.com";
+        assertThat(SensitiveDataRedactor.redact(plain)).isEqualTo(plain);
+        assertThat(
+                        SensitiveDataRedactor.redact(
+                                "jdbc:postgresql://admin:p@ss123@localhost:5432/db"))
+                .isEqualTo("jdbc:postgresql://admin:***@localhost:5432/db");
+        assertThat(
+                        SensitiveDataRedactor.redact(
+                                "jdbc:mysql://root:hunter2@db:3306/app ping ops@example.com"))
+                .isEqualTo("jdbc:mysql://root:***@db:3306/app ping ops@example.com");
+    }
 }
