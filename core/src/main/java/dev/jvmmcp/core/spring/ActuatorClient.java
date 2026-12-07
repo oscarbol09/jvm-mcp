@@ -65,8 +65,17 @@ public class ActuatorClient {
     }
 
     private String normalizeBaseUrl(String url) {
+        if (url == null || url.isBlank()) {
+            throw new IllegalArgumentException("Actuator base URL must not be blank");
+        }
         String trimmed = url.trim();
-        URI uri = URI.create(trimmed);
+        URI uri;
+        try {
+            uri = URI.create(trimmed);
+        } catch (IllegalArgumentException e) {
+            // The message of URI.create echoes the whole input, userinfo included.
+            throw new IllegalArgumentException("Malformed Actuator base URL");
+        }
         String scheme = uri.getScheme();
         if (scheme == null
                 || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))) {
@@ -418,9 +427,14 @@ public class ActuatorClient {
                                                                                 .SimpleJson.toJson(
                                                                                 name);
                                                                 if (response.statusCode() == 200) {
+                                                                    String body = response.body();
                                                                     return jsonKey
                                                                             + ": "
-                                                                            + response.body();
+                                                                            + (body == null
+                                                                                            || body
+                                                                                                    .isBlank()
+                                                                                    ? "null"
+                                                                                    : body);
                                                                 } else if (response.statusCode()
                                                                         == 404) {
                                                                     return jsonKey + ": null";

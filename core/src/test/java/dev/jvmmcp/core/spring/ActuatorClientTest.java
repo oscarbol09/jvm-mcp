@@ -211,6 +211,13 @@ class ActuatorClientTest {
                 });
 
         server.createContext(
+                "/actuator/metrics/empty.body",
+                exchange -> {
+                    exchange.sendResponseHeaders(200, -1);
+                    exchange.close();
+                });
+
+        server.createContext(
                 "/actuator/metrics/jvm.memory.max",
                 exchange -> {
                     String response =
@@ -270,6 +277,34 @@ class ActuatorClientTest {
         assertThat(res).contains("12345");
         assertThat(res).contains("\"jvm.memory.max\"");
         assertThat(res).contains("54321");
+    }
+
+    @Test
+    void testBlankBaseUrlIsRejectedWithIllegalArgument() {
+        assertThatThrownBy(() -> new ActuatorClient(null, ActuatorAuth.NONE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must not be blank");
+        assertThatThrownBy(() -> new ActuatorClient("  ", ActuatorAuth.NONE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must not be blank");
+    }
+
+    @Test
+    void testMalformedBaseUrlDoesNotEchoItsUserInfo() {
+        assertThatThrownBy(
+                        () ->
+                                new ActuatorClient(
+                                        "http://user:secret@localhost:8080/bad path",
+                                        ActuatorAuth.NONE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Malformed")
+                .hasMessageNotContaining("secret");
+    }
+
+    @Test
+    void testEmptyMetricBodyBecomesJsonNull() {
+        String res = client.getMetricsBatch(java.util.List.of("empty.body"));
+        assertThat(res).contains("\"empty.body\": null");
     }
 
     @Test
