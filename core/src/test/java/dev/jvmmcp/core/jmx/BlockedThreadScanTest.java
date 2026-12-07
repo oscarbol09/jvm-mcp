@@ -184,6 +184,39 @@ class BlockedThreadScanTest {
         assertThat(client.findBlockedThreads(100)).hasSize(1);
     }
 
+    @Test
+    void listsBlockedThreadsWithoutBlockedTimeWhenMonitoringCannotBeEnabled() throws Exception {
+        when(bean.isThreadContentionMonitoringEnabled()).thenReturn(false);
+        doThrow(new SecurityException("read-only"))
+                .when(bean)
+                .setThreadContentionMonitoringEnabled(true);
+        when(bean.getAllThreadIds()).thenReturn(new long[] {7});
+        doReturn(new ThreadInfo[] {info(7, Thread.State.BLOCKED)})
+                .when(bean)
+                .getThreadInfo(new long[] {7}, 0);
+        ThreadInfo detail = info(7, Thread.State.BLOCKED);
+        when(detail.getBlockedTime()).thenReturn(-1L);
+        when(bean.getThreadInfo(new long[] {7}, true, true)).thenReturn(new ThreadInfo[] {detail});
+
+        var result = client.findBlockedThreads(0);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().threadId()).isEqualTo(7);
+        assertThat(result.getFirst().blockedTimeMs()).isNull();
+    }
+
+    @Test
+    void ignoresUnsupportedContentionMonitoringOnTheTarget() throws Exception {
+        when(bean.isThreadContentionMonitoringSupported()).thenReturn(true);
+        when(bean.isThreadContentionMonitoringEnabled()).thenReturn(false);
+        doThrow(new UnsupportedOperationException("no"))
+                .when(bean)
+                .setThreadContentionMonitoringEnabled(true);
+        when(bean.getAllThreadIds()).thenReturn(new long[0]);
+
+        assertThat(client.findBlockedThreads(0)).isEmpty();
+    }
+
     private static ThreadInfo info(long id, Thread.State state) {
         ThreadInfo info = mock(ThreadInfo.class);
         when(info.getThreadId()).thenReturn(id);
