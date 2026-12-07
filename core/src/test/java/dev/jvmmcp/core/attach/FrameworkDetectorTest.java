@@ -38,6 +38,62 @@ class FrameworkDetectorTest {
     }
 
     @Test
+    @DisplayName("Should detect a Spring Boot jar only when -jar is the launch directive")
+    void shouldOnlyDetectJarLaunchDirective(@TempDir Path tempDir) throws IOException {
+        Path app = tempDir.resolve("spring boot app.jar");
+        writeJar(app, manifest());
+
+        assertThat(FrameworkDetector.detect("java -Xmx512m -jar \"" + app + "\"", "app.jar"))
+                .isEqualTo(Framework.SPRING_BOOT);
+        assertThat(
+                        FrameworkDetector.detect(
+                                "com.example.Runner --run -jar \"" + app + "\"",
+                                "com.example.Runner"))
+                .isEqualTo(Framework.PLAIN_JAVA);
+        assertThat(FrameworkDetector.detect("-jar \"" + app + "\"", "app.jar"))
+                .isEqualTo(Framework.SPRING_BOOT);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "--add-opens, java.base/java.lang=ALL-UNNAMED",
+        "--add-exports, java.base/sun.nio.ch=ALL-UNNAMED",
+        "--add-reads, my.module=ALL-UNNAMED",
+        "--patch-module, java.base=patches/java.base",
+        "--module-path, modules",
+        "--upgrade-module-path, upgrade-modules",
+        "--add-modules, java.sql",
+        "--limit-modules, java.base,java.sql",
+        "--class-path, libraries",
+        "-classpath, libraries",
+        "-cp, libraries",
+        "-p, modules"
+    })
+    @DisplayName("Should skip JVM options that consume a separate argument before -jar")
+    void shouldSkipSeparateJvmOptionArguments(String option, String value) throws IOException {
+        Path app = localTempDir.resolve("app.jar");
+        writeJar(app, manifest());
+
+        assertThat(
+                        FrameworkDetector.detect(
+                                "java " + option + " " + value + " -jar \"" + app + "\"",
+                                "app.jar"))
+                .isEqualTo(Framework.SPRING_BOOT);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "my.app/org.springframework.boot.loader.launch.JarLauncher, SPRING_BOOT",
+        "my.app/io.quarkus.runner.GeneratedMain, QUARKUS",
+        "my.app/io.micronaut.runtime.Micronaut, MICRONAUT",
+        "com.example/com.example.Main, PLAIN_JAVA"
+    })
+    @DisplayName("Should detect frameworks from modular main class descriptors")
+    void shouldDetectModularMainClass(String mainClass, Framework expected) {
+        assertThat(FrameworkDetector.detect("java -m " + mainClass, mainClass)).isEqualTo(expected);
+    }
+
+    @Test
     @ResourceLock("java.util.Locale")
     void shouldDetectMicronautInTurkishLocale() {
         Locale original = Locale.getDefault();

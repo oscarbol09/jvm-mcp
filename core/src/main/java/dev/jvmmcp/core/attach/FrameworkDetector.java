@@ -3,6 +3,8 @@ package dev.jvmmcp.core.attach;
 import dev.jvmmcp.core.model.Framework;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
@@ -13,10 +15,7 @@ import java.util.regex.Pattern;
 /** Heuristic detector for identifying common JVM frameworks from process metadata. */
 public final class FrameworkDetector {
 
-    private static final Pattern JAR_LAUNCH_PATTERN =
-            Pattern.compile(
-                    "(?:^|\\s)-jar\\s+(?:\"([^\"]+\\.jar)\"|([^\\s]+\\.jar))(?:\\s|$)",
-                    Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMMAND_TOKEN = Pattern.compile("\"([^\"]*)\"|(\\S+)");
 
     private FrameworkDetector() {}
 
@@ -30,7 +29,12 @@ public final class FrameworkDetector {
         if (className.isEmpty()) {
             className = firstCommandToken(displayName);
         }
+
         String normalizedClassName = className.toLowerCase(Locale.ROOT);
+        int moduleSeparator = normalizedClassName.indexOf('/');
+        if (moduleSeparator >= 0) {
+            normalizedClassName = normalizedClassName.substring(moduleSeparator + 1);
+        }
 
         if (normalizedClassName.startsWith("org.springframework.boot.")) {
             return Framework.SPRING_BOOT;
@@ -94,14 +98,57 @@ public final class FrameworkDetector {
             return null;
         }
         String command = displayName.trim();
-        Matcher matcher = JAR_LAUNCH_PATTERN.matcher(command);
-        if (matcher.find()) {
-            return matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+        List<String> tokens = new ArrayList<>();
+        Matcher matcher = COMMAND_TOKEN.matcher(command);
+        while (matcher.find()) {
+            tokens.add(matcher.group(1) != null ? matcher.group(1) : matcher.group(2));
         }
 
-        String launchTarget = command.startsWith("-jar ") ? command.substring(5).trim() : command;
-        String jarPath = firstCommandToken(launchTarget);
+        int optionIndex = 0;
+        if (!tokens.isEmpty() && isJavaLauncher(tokens.get(0))) {
+            optionIndex = 1;
+        }
+        while (optionIndex < tokens.size()) {
+            String token = tokens.get(optionIndex);
+            if (token.equals("-jar")) {
+                return optionIndex + 1 < tokens.size() ? tokens.get(optionIndex + 1) : null;
+            }
+            if (token.equals("-m") || token.equals("--module") || token.startsWith("--module=")) {
+                break;
+            }
+            if (!token.startsWith("-")) {
+                break;
+            }
+            if (takesJvmOptionValue(token)) {
+                optionIndex++;
+            }
+            optionIndex++;
+        }
+
+        // Preserve support for process metadata that contains only a jar path.
+        String jarPath = firstCommandToken(command);
         return jarPath.toLowerCase(Locale.ROOT).endsWith(".jar") ? jarPath : null;
+    }
+
+    private static boolean isJavaLauncher(String token) {
+        String name =
+                token.substring(Math.max(token.lastIndexOf('/'), token.lastIndexOf('\\')) + 1);
+        return name.equalsIgnoreCase("java") || name.equalsIgnoreCase("java.exe");
+    }
+
+    private static boolean takesJvmOptionValue(String token) {
+        return token.equals("-cp")
+                || token.equals("-classpath")
+                || token.equals("--class-path")
+                || token.equals("-p")
+                || token.equals("--module-path")
+                || token.equals("--upgrade-module-path")
+                || token.equals("--add-modules")
+                || token.equals("--limit-modules")
+                || token.equals("--add-exports")
+                || token.equals("--add-opens")
+                || token.equals("--add-reads")
+                || token.equals("--patch-module");
     }
 
     private static String firstCommandToken(String displayName) {
