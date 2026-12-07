@@ -68,6 +68,7 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
             int end = Math.min(threadIds.length, i + THREAD_INFO_BATCH_SIZE);
             long[] chunk = Arrays.copyOfRange(threadIds, i, end);
             ThreadInfo[] chunkInfos = threadMXBean.getThreadInfo(chunk, 0);
+            if (chunkInfos == null) continue;
 
             for (ThreadInfo info : chunkInfos) {
                 if (info == null) continue;
@@ -257,6 +258,13 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
             // Sample user time before total CPU time, as in the per-thread path.
             long[] userTimes = extendedBean.getThreadUserTime(threadIds);
             long[] cpuTimes = extendedBean.getThreadCpuTime(threadIds);
+            if (userTimes == null
+                    || cpuTimes == null
+                    || userTimes.length != threadIds.length
+                    || cpuTimes.length != threadIds.length) {
+                // A restricted or exiting target can answer with null or a short array.
+                return null;
+            }
             return new BatchCpuTimes(userTimes, cpuTimes);
         } catch (IllegalArgumentException
                 | SecurityException
@@ -290,6 +298,21 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
             return threadMXBean.isThreadCpuTimeEnabled();
         } catch (SecurityException | UnsupportedOperationException ignored) {
             // Monitoring may be prohibited by the target JVM's security configuration.
+            return false;
+        }
+    }
+
+    private boolean enableContentionMonitoringIfSupported(ThreadMXBean threadMXBean) {
+        try {
+            if (!threadMXBean.isThreadContentionMonitoringSupported()) {
+                return false;
+            }
+            if (!threadMXBean.isThreadContentionMonitoringEnabled()) {
+                threadMXBean.setThreadContentionMonitoringEnabled(true);
+            }
+            return threadMXBean.isThreadContentionMonitoringEnabled();
+        } catch (SecurityException | UnsupportedOperationException ignored) {
+            // A read-only target cannot turn monitoring on; blocked times are then unknown.
             return false;
         }
     }
@@ -373,11 +396,7 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
                 ManagementFactory.newPlatformMXBeanProxy(
                         mbsc, ManagementFactory.THREAD_MXBEAN_NAME, ThreadMXBean.class);
 
-        boolean contentionMonitored = threadMXBean.isThreadContentionMonitoringSupported();
-
-        if (contentionMonitored && !threadMXBean.isThreadContentionMonitoringEnabled()) {
-            threadMXBean.setThreadContentionMonitoringEnabled(true);
-        }
+        boolean contentionMonitored = enableContentionMonitoringIfSupported(threadMXBean);
 
         long[] threadIds = threadMXBean.getAllThreadIds();
         if (threadIds == null) {
