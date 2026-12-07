@@ -99,7 +99,7 @@ public class SpringBeansToolHandler implements ToolHandler {
     }
 
     private long resolvePid(Map<String, Object> args) {
-        if (args != null && args.containsKey("pid")) {
+        if (args != null && args.get("pid") != null) {
             return ToolArgs.getPositiveLongArg(args, "pid", true);
         }
 
