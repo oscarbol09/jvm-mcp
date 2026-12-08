@@ -14,6 +14,7 @@ import dev.jvmmcp.core.model.Framework;
 import dev.jvmmcp.core.model.JvmProcess;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -583,5 +584,36 @@ class JvmDiagnosticToolHandlerTest {
                 .hasMessageContaining("PID 456 was not found");
 
         verify(mockAttachService).attach("456");
+    }
+
+    @Test
+    @DisplayName("uses default PID when pid is explicitly null")
+    void testDefaultPidWhenPidIsNull() {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
+
+        JvmDiagnosticToolHandler handler =
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123);
+
+        Map<String, Object> args = new HashMap<>();
+        args.put("pid", null);
+
+        assertThatThrownBy(() -> handler.execute("get_memory_summary", args))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PID 123 was not found");
+
+        verify(mockAttachService).attach("123");
+    }
+
+    @Test
+    @DisplayName("rejects an explicit null pid when no default PID is configured")
+    void testNullPidWithoutDefaultIsRejected() {
+        JvmDiagnosticToolHandler handler = new JvmDiagnosticToolHandler(mockAttachService);
+
+        Map<String, Object> args = new HashMap<>();
+        args.put("pid", null);
+
+        assertThatThrownBy(() -> handler.execute("get_memory_summary", args))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("pid");
     }
 }

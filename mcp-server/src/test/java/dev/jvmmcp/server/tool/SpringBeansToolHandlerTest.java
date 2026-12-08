@@ -20,6 +20,7 @@ import dev.jvmmcp.core.spring.SpringBeansClient;
 import dev.jvmmcp.core.spring.SpringBeansParser;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -753,5 +754,37 @@ class SpringBeansToolHandlerTest {
                 .contains("NOT_AVAILABLE")
                 .contains("spring.jmx.enabled=true")
                 .doesNotContain("Bean not found");
+    }
+
+    @Test
+    @DisplayName("uses default PID when pid is explicitly null")
+    void testDefaultPidWhenPidIsNull() {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
+
+        SpringBeansToolHandler handler =
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123);
+
+        Map<String, Object> args = new HashMap<>();
+        args.put("pid", null);
+
+        assertThatThrownBy(() -> handler.execute("list_spring_beans", args))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PID 123 was not found");
+
+        verify(mockAttachService).attach("123");
+    }
+
+    @Test
+    @DisplayName("rejects an explicit null pid when no default PID is configured")
+    void testNullPidWithoutDefaultIsRejected() {
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+
+        Map<String, Object> args = new HashMap<>();
+        args.put("pid", null);
+
+        assertThatThrownBy(() -> handler.execute("list_spring_beans", args))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("pid");
     }
 }
