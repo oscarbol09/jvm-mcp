@@ -506,6 +506,41 @@ class JvmDiagnosticToolHandlerTest {
     }
 
     @Test
+    @DisplayName("get_heap_histogram rejects invalid limit before attaching")
+    void testGetHeapHistogramRejectsInvalidLimitBeforeAttach() {
+        JvmDiagnosticToolHandler handler =
+                new JvmDiagnosticToolHandler(
+                        mockAttachService, (vm, p) -> JmxConnectionManager.connectLocal());
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "get_heap_histogram", Map.of("pid", 100, "limit", "abc")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("limit");
+        verify(mockAttachService, org.mockito.Mockito.never())
+                .attach(org.mockito.Mockito.anyString());
+    }
+
+    @Test
+    @DisplayName("get_thread_diagnostics rejects invalid topCpuLimit before attaching")
+    void testGetThreadDiagnosticsRejectsInvalidTopCpuLimitBeforeAttach() {
+        JvmDiagnosticToolHandler handler =
+                new JvmDiagnosticToolHandler(
+                        mockAttachService, (vm, p) -> JmxConnectionManager.connectLocal());
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "get_thread_diagnostics",
+                                        Map.of("pid", 100, "topCpuLimit", "abc")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("topCpuLimit");
+        verify(mockAttachService, org.mockito.Mockito.never())
+                .attach(org.mockito.Mockito.anyString());
+    }
+
+    @Test
     @DisplayName("get_heap_histogram executes with default and bounded limits")
     void testGetHeapHistogramLimits() throws Exception {
         when(mockAttachService.attach("100")).thenReturn(AttachResult.success("100", null));

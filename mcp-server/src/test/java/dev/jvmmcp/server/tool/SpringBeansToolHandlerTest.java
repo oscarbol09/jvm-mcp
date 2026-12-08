@@ -63,6 +63,25 @@ class SpringBeansToolHandlerTest {
     }
 
     @Test
+    @DisplayName("list_spring_beans schema bounds filter length")
+    @SuppressWarnings("unchecked")
+    void testFilterSchemaMaxLength() {
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+
+        Map<String, Object> definition =
+                handler.toolDefinitions().stream()
+                        .filter(tool -> "list_spring_beans".equals(tool.get("name")))
+                        .findFirst()
+                        .orElseThrow();
+        Map<String, Object> schema = (Map<String, Object>) definition.get("inputSchema");
+        Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
+        Map<String, Object> filter = (Map<String, Object>) properties.get("filter");
+
+        assertThat(filter.get("maxLength")).isEqualTo(256);
+    }
+
+    @Test
     @DisplayName("execute throws IllegalStateException when attach fails")
     void testAttachFailure() {
         when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
@@ -614,6 +633,73 @@ class SpringBeansToolHandlerTest {
                                         "list_spring_beans", Map.of("pid", 123, "limit", "abc")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("limit");
+        verify(mockAttachService, org.mockito.Mockito.never())
+                .attach(org.mockito.Mockito.anyString());
+    }
+
+    @Test
+    @DisplayName("list_spring_beans rejects an oversized filter before attaching")
+    void testOversizedFilterRejectedBeforeAttach() {
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+        String tooLongFilter = "a".repeat(257);
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "list_spring_beans",
+                                        Map.of("pid", 123, "filter", tooLongFilter)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("256");
+        verify(mockAttachService, org.mockito.Mockito.never())
+                .attach(org.mockito.Mockito.anyString());
+    }
+
+    @Test
+    @DisplayName("get_bean_detail ignores filter validation reserved for list_spring_beans")
+    void testGetBeanDetailDoesNotValidateFilter() {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+        String tooLongFilter = "a".repeat(257);
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "get_bean_detail",
+                                        Map.of(
+                                                "pid",
+                                                123,
+                                                "beanName",
+                                                "orderService",
+                                                "filter",
+                                                tooLongFilter)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PID 123 was not found");
+        verify(mockAttachService).attach("123");
+    }
+
+    @Test
+    @DisplayName("list_spring_beans does not mask IllegalArgumentException as JMX failure")
+    void testListSpringBeansPropagatesIllegalArgumentException() throws Exception {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.success("123", null));
+        when(mockBeansClient.inspectBeansWithJmxProvider(eq(123L), any(), any(), eq("*Service*")))
+                .thenThrow(new IllegalArgumentException("bad filter"));
+
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(
+                        mockAttachService,
+                        mockBeansClient,
+                        (vm, p) -> JmxConnectionManager.connectLocal());
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "list_spring_beans",
+                                        Map.of("pid", 123, "filter", "*Service*")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("bad filter")
+                .satisfies(e -> assertThat(e).hasMessageNotContaining("JMX connection failed"));
     }
 
     @Test

@@ -380,6 +380,22 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
         boolean liveOnly =
                 "get_heap_histogram".equals(toolName)
                         && ToolArgs.getBooleanArg(args, "liveOnly", true);
+        int histogramLimit = DEFAULT_HISTOGRAM_LIMIT;
+        if ("get_heap_histogram".equals(toolName)) {
+            histogramLimit =
+                    ToolArgs.getIntArg(
+                            args,
+                            "limit",
+                            DEFAULT_HISTOGRAM_LIMIT,
+                            1,
+                            HeapHistogramReader.MAX_TOP_N);
+        }
+        int topCpuLimit = DEFAULT_TOP_CPU_LIMIT;
+        if ("get_thread_diagnostics".equals(toolName)) {
+            topCpuLimit =
+                    ToolArgs.getIntArg(
+                            args, "topCpuLimit", DEFAULT_TOP_CPU_LIMIT, 1, MAX_TOP_CPU_LIMIT);
+        }
         long thresholdMs = 0;
         if ("get_blocked_threads".equals(toolName)) {
             thresholdMs = ToolArgs.getLongArg(args, "threshold_ms", false);
@@ -411,13 +427,6 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                     }
                 } else if ("get_heap_histogram".equals(toolName)) {
                     HeapHistogramReader histoReader = new HeapHistogramReader();
-                    int limit =
-                            ToolArgs.getIntArg(
-                                    args,
-                                    "limit",
-                                    DEFAULT_HISTOGRAM_LIMIT,
-                                    1,
-                                    HeapHistogramReader.MAX_TOP_N);
                     content.add(
                             Map.of(
                                     "type",
@@ -428,16 +437,9 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                                                     vm,
                                                     jmxManager.getMBeanServerConnection(),
                                                     pid,
-                                                    limit,
+                                                    histogramLimit,
                                                     liveOnly))));
                 } else if ("get_thread_diagnostics".equals(toolName)) {
-                    int topCpuLimit =
-                            ToolArgs.getIntArg(
-                                    args,
-                                    "topCpuLimit",
-                                    DEFAULT_TOP_CPU_LIMIT,
-                                    1,
-                                    MAX_TOP_CPU_LIMIT);
                     String javaSpecificationVersion =
                             includeVirtualThreads ? getJavaSpecificationVersion(vm) : null;
                     try (ThreadMXBeanClient threadClient =

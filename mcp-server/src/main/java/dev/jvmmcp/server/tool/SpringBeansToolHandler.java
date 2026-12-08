@@ -7,6 +7,7 @@ import dev.jvmmcp.core.jmx.JmxConnectionManager;
 import dev.jvmmcp.core.model.SpringBeanDetail;
 import dev.jvmmcp.core.model.SpringBeansReport;
 import dev.jvmmcp.core.model.SpringContextBeans;
+import dev.jvmmcp.core.spring.GlobMatcher;
 import dev.jvmmcp.core.spring.SpringBeansClient;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.util.ArrayList;
@@ -150,6 +151,8 @@ public class SpringBeansToolHandler implements ToolHandler {
                                         Map.of(
                                                 "type",
                                                 "string",
+                                                "maxLength",
+                                                256,
                                                 "description",
                                                 "Optional glob filter (e.g. *Service*)"),
                                         "limit",
@@ -246,6 +249,11 @@ public class SpringBeansToolHandler implements ToolHandler {
                 "get_bean_detail".equals(toolName)
                         ? ToolArgs.getStringArg(args, "beanName", true)
                         : null;
+        String filterGlob = null;
+        if ("list_spring_beans".equals(toolName)) {
+            filterGlob = ToolArgs.getStringArg(args, "filter", false);
+            GlobMatcher.requireSupportedLength(filterGlob);
+        }
         AttachResult attachResult = attachService.attach(String.valueOf(pid));
         if (!attachResult.isSuccessful()) {
             throw new IllegalStateException(attachResult.message());
@@ -255,7 +263,6 @@ public class SpringBeansToolHandler implements ToolHandler {
         boolean[] jmxManagerOwnsVm = {false};
         List<Map<String, Object>> content = new ArrayList<>();
         try {
-            String filterGlob = ToolArgs.getStringArg(args, "filter", false);
             SpringBeansClient.JmxConnectionProvider provider =
                     () -> {
                         JmxConnectionManager manager = jmxConnector.connect(vm, pid);
@@ -270,6 +277,8 @@ public class SpringBeansToolHandler implements ToolHandler {
                                         pid, vm, provider, beanName)
                                 : beansClient.inspectBeansWithJmxProvider(
                                         pid, vm, provider, filterGlob);
+            } catch (IllegalArgumentException e) {
+                throw e;
             } catch (Exception e) {
                 return discoveryErrorResult(
                         "JMX connection failed (" + e.getClass().getSimpleName() + ")");

@@ -282,4 +282,38 @@ class ActuatorToolHandlerTest {
 
         verify(mockClient).getHealth();
     }
+
+    @Test
+    @DisplayName("url schema includes configured default and omits required when defaultUrl is set")
+    @SuppressWarnings("unchecked")
+    void testUrlSchemaIncludesDefaultWhenConfigured() {
+        ActuatorToolHandler handler =
+                new ActuatorToolHandler(
+                        (url, auth) -> mockClient, key -> null, "http://localhost:8080");
+
+        for (Map<String, Object> definition : handler.toolDefinitions()) {
+            Map<String, Object> schema = (Map<String, Object>) definition.get("inputSchema");
+            Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
+            Map<String, Object> url = (Map<String, Object>) properties.get("url");
+
+            assertThat(url.get("default")).isEqualTo("http://localhost:8080");
+            assertThat((List<String>) schema.get("required")).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("url schema omits default and requires url when no default is configured")
+    @SuppressWarnings("unchecked")
+    void testUrlSchemaWithoutDefault() {
+        ActuatorToolHandler handler = new ActuatorToolHandler((url, auth) -> mockClient);
+
+        for (Map<String, Object> definition : handler.toolDefinitions()) {
+            Map<String, Object> schema = (Map<String, Object>) definition.get("inputSchema");
+            Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
+            Map<String, Object> url = (Map<String, Object>) properties.get("url");
+
+            assertThat(url).doesNotContainKey("default");
+            assertThat((List<String>) schema.get("required")).containsExactly("url");
+        }
+    }
 }
