@@ -109,8 +109,7 @@ public class ActuatorToolHandler implements ToolHandler {
                                 false,
                                 "properties",
                                 Map.of(
-                                        "url",
-                                                urlSchema(),
+                                        "url", urlSchema(),
                                         "metrics",
                                                 Map.of(
                                                         "type",

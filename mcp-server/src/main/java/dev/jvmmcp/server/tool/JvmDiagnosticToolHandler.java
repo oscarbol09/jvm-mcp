@@ -384,7 +384,11 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
         if ("get_heap_histogram".equals(toolName)) {
             histogramLimit =
                     ToolArgs.getIntArg(
-                            args, "limit", DEFAULT_HISTOGRAM_LIMIT, 1, HeapHistogramReader.MAX_TOP_N);
+                            args,
+                            "limit",
+                            DEFAULT_HISTOGRAM_LIMIT,
+                            1,
+                            HeapHistogramReader.MAX_TOP_N);
         }
         int topCpuLimit = DEFAULT_TOP_CPU_LIMIT;
         if ("get_thread_diagnostics".equals(toolName)) {

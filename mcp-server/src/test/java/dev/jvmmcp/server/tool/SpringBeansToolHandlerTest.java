@@ -698,10 +698,7 @@ class SpringBeansToolHandlerTest {
                                         Map.of("pid", 123, "filter", "*Service*")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("bad filter")
-                .satisfies(
-                        e ->
-                                assertThat(e)
-                                        .hasMessageNotContaining("JMX connection failed"));
+                .satisfies(e -> assertThat(e).hasMessageNotContaining("JMX connection failed"));
     }
 
     @Test

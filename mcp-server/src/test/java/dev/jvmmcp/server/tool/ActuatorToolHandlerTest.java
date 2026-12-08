@@ -288,7 +288,8 @@ class ActuatorToolHandlerTest {
     @SuppressWarnings("unchecked")
     void testUrlSchemaIncludesDefaultWhenConfigured() {
         ActuatorToolHandler handler =
-                new ActuatorToolHandler((url, auth) -> mockClient, key -> null, "http://localhost:8080");
+                new ActuatorToolHandler(
+                        (url, auth) -> mockClient, key -> null, "http://localhost:8080");
 
         for (Map<String, Object> definition : handler.toolDefinitions()) {
             Map<String, Object> schema = (Map<String, Object>) definition.get("inputSchema");
