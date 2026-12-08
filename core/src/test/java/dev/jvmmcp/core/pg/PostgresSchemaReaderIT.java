@@ -125,6 +125,45 @@ class PostgresSchemaReaderIT {
     }
 
     @Test
+    void testCompositeForeignKeyPreservesColumnOrder() throws Exception {
+        try (Connection conn =
+                        DriverManager.getConnection(
+                                postgres.getJdbcUrl(),
+                                postgres.getUsername(),
+                                postgres.getPassword());
+                Statement stmt = conn.createStatement()) {
+
+            stmt.execute("CREATE SCHEMA issue_418_fk");
+
+            stmt.execute(
+                    """
+                        CREATE TABLE issue_418_fk.parent (
+                        a INT,
+                        b INT,
+                        PRIMARY KEY (b, a)
+                        )
+                        """);
+
+            stmt.execute(
+                    """
+                        CREATE TABLE issue_418_fk.child (
+                        x INT,
+                        y INT,
+                        CONSTRAINT composite_fk
+                                FOREIGN KEY (y, x)
+                                REFERENCES issue_418_fk.parent (b, a)
+                        )
+                        """);
+        }
+
+        SchemaInfo schemaInfo = reader.inspectSchema("issue_418_fk");
+
+        assertThat(schemaInfo.foreignKeys())
+                .extracting(ForeignKeyInfo::sourceColumn, ForeignKeyInfo::foreignColumn)
+                .containsExactly(tuple("y", "b"), tuple("x", "a"));
+    }
+
+    @Test
     void testColumnCountsAcrossLargeSchema() throws Exception {
         List<Tuple> expectedCounts = new ArrayList<>();
         try (Connection conn =
