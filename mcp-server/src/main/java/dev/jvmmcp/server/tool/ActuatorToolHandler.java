@@ -53,6 +53,18 @@ public class ActuatorToolHandler implements ToolHandler {
         return defaultUrl == null || defaultUrl.isBlank() ? List.of("url") : List.of();
     }
 
+    private Map<String, Object> urlSchema() {
+        if (defaultUrl != null && !defaultUrl.isBlank()) {
+            return Map.of(
+                    "type", "string",
+                    "description", "Actuator Base URL (e.g. http://localhost:8080)",
+                    "default", defaultUrl);
+        }
+        return Map.of(
+                "type", "string",
+                "description", "Actuator Base URL (e.g. http://localhost:8080)");
+    }
+
     @Override
     public List<String> toolNames() {
         return List.of("get_actuator_health", "get_actuator_metrics", "get_actuator_startup");
@@ -77,13 +89,7 @@ public class ActuatorToolHandler implements ToolHandler {
                                 "additionalProperties",
                                 false,
                                 "properties",
-                                Map.of(
-                                        "url",
-                                        Map.of(
-                                                "type",
-                                                "string",
-                                                "description",
-                                                "Actuator Base URL (e.g. http://localhost:8080)")),
+                                Map.of("url", urlSchema()),
                                 "required",
                                 requiredUrlArguments())),
                 Map.of(
@@ -104,11 +110,7 @@ public class ActuatorToolHandler implements ToolHandler {
                                 "properties",
                                 Map.of(
                                         "url",
-                                                Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "description",
-                                                        "Actuator Base URL (e.g. http://localhost:8080)"),
+                                                urlSchema(),
                                         "metrics",
                                                 Map.of(
                                                         "type",
@@ -133,13 +135,7 @@ public class ActuatorToolHandler implements ToolHandler {
                                 "additionalProperties",
                                 false,
                                 "properties",
-                                Map.of(
-                                        "url",
-                                        Map.of(
-                                                "type",
-                                                "string",
-                                                "description",
-                                                "Actuator Base URL (e.g. http://localhost:8080)")),
+                                Map.of("url", urlSchema()),
                                 "required",
                                 requiredUrlArguments())));
     }
