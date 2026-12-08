@@ -278,6 +278,95 @@ class PostgresSchemaReaderIT {
     }
 
     @Test
+    void testPartitionedIndexSizeIncludesLeafPartitions() throws Exception {
+        long expectedIndexSize;
+
+        try (Connection conn =
+                        DriverManager.getConnection(
+                                postgres.getJdbcUrl(),
+                                postgres.getUsername(),
+                                postgres.getPassword());
+                Statement stmt = conn.createStatement()) {
+
+            stmt.execute("CREATE SCHEMA issue_418_idx");
+
+            stmt.execute(
+                    """
+                                CREATE TABLE issue_418_idx.events (
+                                id INT NOT NULL,
+                                payload TEXT NOT NULL
+                                ) PARTITION BY RANGE (id)
+                                """);
+
+            stmt.execute(
+                    """
+                                CREATE TABLE issue_418_idx.events_0_100
+                                PARTITION OF issue_418_idx.events
+                                FOR VALUES FROM (0) TO (100)
+                                PARTITION BY RANGE (id)
+                                """);
+
+            stmt.execute(
+                    """
+                                CREATE TABLE issue_418_idx.events_0_50
+                                PARTITION OF issue_418_idx.events_0_100
+                                FOR VALUES FROM (0) TO (50)
+                                """);
+
+            stmt.execute(
+                    """
+                                CREATE TABLE issue_418_idx.events_50_100
+                                PARTITION OF issue_418_idx.events_0_100
+                                FOR VALUES FROM (50) TO (100)
+                                """);
+
+            stmt.execute(
+                    """
+                                CREATE TABLE issue_418_idx.events_100_200
+                                PARTITION OF issue_418_idx.events
+                                FOR VALUES FROM (100) TO (200)
+                                """);
+
+            stmt.execute(
+                    """
+                                INSERT INTO issue_418_idx.events (id, payload)
+                                SELECT i, md5(i::text)
+                                FROM generate_series(0, 199) AS i
+                                """);
+
+            stmt.execute(
+                    """
+                                CREATE INDEX idx_events_payload
+                                ON issue_418_idx.events(payload)
+                                """);
+
+            try (ResultSet rs =
+                    stmt.executeQuery(
+                            """
+                                        SELECT
+                                        pg_relation_size(
+                                                'issue_418_idx.events_0_50_payload_idx'::regclass)
+                                        + pg_relation_size(
+                                                'issue_418_idx.events_50_100_payload_idx'::regclass)
+                                        + pg_relation_size(
+                                                'issue_418_idx.events_100_200_payload_idx'::regclass)
+                                        """)) {
+                assertThat(rs.next()).isTrue();
+                expectedIndexSize = rs.getLong(1);
+            }
+        }
+
+        IndexInfo index =
+                reader.inspectSchema("issue_418_idx").indexes().stream()
+                        .filter(candidate -> candidate.indexName().equals("idx_events_payload"))
+                        .findFirst()
+                        .orElseThrow();
+
+        assertThat(expectedIndexSize).isPositive();
+        assertThat(index.sizeBytes()).isEqualTo(expectedIndexSize);
+    }
+
+    @Test
     void testFindMissingIndexesThreshold() throws Exception {
         MissingIndexAnalysis analysis = reader.findMissingIndexes("public");
         assertThat(analysis).isNotNull();

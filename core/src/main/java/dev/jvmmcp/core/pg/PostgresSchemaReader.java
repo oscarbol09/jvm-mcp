@@ -435,7 +435,27 @@ public class PostgresSchemaReader implements AutoCloseable {
                 i.tablename AS table_name,
                 i.indexname AS index_name,
                 i.indexdef AS index_def,
-                pg_relation_size(c.oid) AS size_bytes,
+                CASE
+                    WHEN c.relkind = 'I' THEN
+                        COALESCE((
+                            WITH RECURSIVE partition_tree(relid) AS (
+                                SELECT c.oid
+                                UNION ALL
+                                SELECT inheritance.inhrelid
+                                FROM pg_inherits AS inheritance
+                                JOIN partition_tree AS parent
+                                    ON inheritance.inhparent = parent.relid
+                            )
+                            SELECT SUM(pg_relation_size(partition_tree.relid))::bigint
+                            FROM partition_tree
+                            WHERE NOT EXISTS (
+                                SELECT 1
+                                FROM pg_inherits AS child
+                                WHERE child.inhparent = partition_tree.relid
+                            )
+                        ), 0)
+                    ELSE pg_relation_size(c.oid)
+                END AS size_bytes,
                 ix.indisunique AS is_unique,
                 ix.indisprimary AS is_primary
             FROM
