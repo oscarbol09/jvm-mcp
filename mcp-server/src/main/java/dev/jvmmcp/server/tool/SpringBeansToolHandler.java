@@ -7,6 +7,7 @@ import dev.jvmmcp.core.jmx.JmxConnectionManager;
 import dev.jvmmcp.core.model.SpringBeanDetail;
 import dev.jvmmcp.core.model.SpringBeansReport;
 import dev.jvmmcp.core.model.SpringContextBeans;
+import dev.jvmmcp.core.spring.GlobMatcher;
 import dev.jvmmcp.core.spring.SpringBeansClient;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ public class SpringBeansToolHandler implements ToolHandler {
 
     private static final int DEFAULT_BEAN_LIMIT = 200;
     private static final int MAX_BEAN_LIMIT = 2000;
+    private static final int MAX_FILTER_LENGTH = 256;
     private static final int TOP_PACKAGE_LIMIT = 10;
 
     private final JvmAttachService attachService;
@@ -150,6 +152,8 @@ public class SpringBeansToolHandler implements ToolHandler {
                                         Map.of(
                                                 "type",
                                                 "string",
+                                                "maxLength",
+                                                MAX_FILTER_LENGTH,
                                                 "description",
                                                 "Optional glob filter (e.g. *Service*)"),
                                         "limit",
@@ -236,10 +240,17 @@ public class SpringBeansToolHandler implements ToolHandler {
         int limit = DEFAULT_BEAN_LIMIT;
         int offset = 0;
         boolean summary = false;
+        String filterGlob = null;
         if ("list_spring_beans".equals(toolName)) {
             limit = ToolArgs.getIntArg(args, "limit", DEFAULT_BEAN_LIMIT, 1, MAX_BEAN_LIMIT);
             offset = ToolArgs.getIntArg(args, "offset", 0, 0, Integer.MAX_VALUE);
             summary = ToolArgs.getBooleanArg(args, "summary", false);
+            try {
+                filterGlob = ToolArgs.getStringArg(args, "filter", false);
+                GlobMatcher.compileGlob(filterGlob);
+            } catch (IllegalArgumentException e) {
+                return invalidArgumentErrorResult(e.getMessage());
+            }
         }
 
         String beanName =
@@ -255,7 +266,6 @@ public class SpringBeansToolHandler implements ToolHandler {
         boolean[] jmxManagerOwnsVm = {false};
         List<Map<String, Object>> content = new ArrayList<>();
         try {
-            String filterGlob = ToolArgs.getStringArg(args, "filter", false);
             SpringBeansClient.JmxConnectionProvider provider =
                     () -> {
                         JmxConnectionManager manager = jmxConnector.connect(vm, pid);
@@ -270,6 +280,8 @@ public class SpringBeansToolHandler implements ToolHandler {
                                         pid, vm, provider, beanName)
                                 : beansClient.inspectBeansWithJmxProvider(
                                         pid, vm, provider, filterGlob);
+            } catch (IllegalArgumentException e) {
+                return invalidArgumentErrorResult(e.getMessage());
             } catch (Exception e) {
                 return discoveryErrorResult(
                         "JMX connection failed (" + e.getClass().getSimpleName() + ")");
@@ -324,6 +336,14 @@ public class SpringBeansToolHandler implements ToolHandler {
         }
 
         return Map.of("content", content);
+    }
+
+    private Map<String, Object> invalidArgumentErrorResult(String message) {
+        return Map.of(
+                "content",
+                List.of(Map.of("type", "text", "text", "Invalid argument: " + message)),
+                "isError",
+                true);
     }
 
     private Map<String, Object> discoveryErrorResult(String diagnostic) {

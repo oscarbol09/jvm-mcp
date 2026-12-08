@@ -754,4 +754,124 @@ class SpringBeansToolHandlerTest {
                 .contains("spring.jmx.enabled=true")
                 .doesNotContain("Bean not found");
     }
+
+    @Test
+    @DisplayName("list_spring_beans schema defines maxLength 256 on filter property")
+    @SuppressWarnings("unchecked")
+    void testListSpringBeansSchemaIncludesFilterMaxLength() {
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+
+        Map<String, Object> listDef =
+                handler.toolDefinitions().stream()
+                        .filter(def -> "list_spring_beans".equals(def.get("name")))
+                        .findFirst()
+                        .orElseThrow();
+        Map<String, Object> inputSchema = (Map<String, Object>) listDef.get("inputSchema");
+        Map<String, Object> properties = (Map<String, Object>) inputSchema.get("properties");
+        Map<String, Object> filterProp = (Map<String, Object>) properties.get("filter");
+
+        assertThat(filterProp).containsEntry("maxLength", 256);
+    }
+
+    @Test
+    @DisplayName("list_spring_beans rejects filter exceeding 256 characters before attaching JVM")
+    @SuppressWarnings("unchecked")
+    void testFilterExceedingMaxLengthRejectedBeforeAttach() throws Exception {
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+
+        String oversizedFilter = "*".repeat(257);
+        Map<String, Object> result =
+                handler.execute("list_spring_beans", Map.of("pid", 123, "filter", oversizedFilter));
+
+        assertThat(result.get("isError")).isEqualTo(true);
+        List<Map<String, Object>> content = (List<Map<String, Object>>) result.get("content");
+        assertThat(content).hasSize(1);
+        assertThat(content.get(0).get("text").toString())
+                .contains("Invalid argument")
+                .contains("256")
+                .doesNotContain("JMX connection failed");
+        org.mockito.Mockito.verifyNoInteractions(mockAttachService, mockBeansClient);
+    }
+
+    @Test
+    @DisplayName("list_spring_beans rejects non-string filter before attaching JVM")
+    @SuppressWarnings("unchecked")
+    void testNonStringFilterRejectedBeforeAttach() throws Exception {
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+
+        Map<String, Object> result =
+                handler.execute("list_spring_beans", Map.of("pid", 123, "filter", 123));
+
+        assertThat(result.get("isError")).isEqualTo(true);
+        List<Map<String, Object>> content = (List<Map<String, Object>>) result.get("content");
+        assertThat(content).hasSize(1);
+        assertThat(content.get(0).get("text").toString())
+                .startsWith("Invalid argument:")
+                .contains("filter");
+        org.mockito.Mockito.verifyNoInteractions(mockAttachService, mockBeansClient);
+    }
+
+    @Test
+    @DisplayName(
+            "list_spring_beans reports IllegalArgumentException from client separately from JMX failure")
+    @SuppressWarnings("unchecked")
+    void testIllegalArgumentFromClientNotReportedAsJmxFailure() throws Exception {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.success("123", mockVm));
+        when(mockBeansClient.inspectBeansWithJmxProvider(eq(123L), any(), any(), eq("*Service*")))
+                .thenThrow(new IllegalArgumentException("Invalid glob pattern"));
+
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+
+        Map<String, Object> result =
+                handler.execute("list_spring_beans", Map.of("pid", 123, "filter", "*Service*"));
+
+        assertThat(result.get("isError")).isEqualTo(true);
+        List<Map<String, Object>> content = (List<Map<String, Object>>) result.get("content");
+        assertThat(content).hasSize(1);
+        assertThat(content.get(0).get("text").toString())
+                .contains("Invalid argument: Invalid glob pattern")
+                .doesNotContain("JMX connection failed");
+        verify(mockAttachService).detach(mockVm);
+    }
+
+    @Test
+    @DisplayName(
+            "get_bean_detail ignores filter argument and succeeds even if oversized filter is passed")
+    void testGetBeanDetailUnaffectedByFilterArgument() throws Exception {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.success("123", null));
+        SpringBeanDetail bean =
+                new SpringBeanDetail(
+                        "orderService",
+                        List.of(),
+                        "singleton",
+                        "com.example.OrderService",
+                        null,
+                        List.of());
+        SpringBeansReport report =
+                new SpringBeansReport(
+                        123,
+                        "JMX",
+                        1,
+                        List.of(new SpringContextBeans("root", null, 1, List.of(bean))));
+        when(mockBeansClient.inspectBeanDetailWithJmxProvider(
+                        eq(123L), any(), any(), eq("orderService")))
+                .thenReturn(report);
+        when(mockBeansClient.getBeanDetailMatch(report, "orderService"))
+                .thenReturn(
+                        Optional.of(new SpringBeansClient.BeanDetailMatch("root", bean, "EXACT")));
+
+        SpringBeansToolHandler handler =
+                new SpringBeansToolHandler(mockAttachService, mockBeansClient);
+
+        Map<String, Object> result =
+                handler.execute(
+                        "get_bean_detail",
+                        Map.of("pid", 123, "beanName", "orderService", "filter", "*".repeat(300)));
+
+        assertThat(result.get("isError")).isNull();
+    }
 }
