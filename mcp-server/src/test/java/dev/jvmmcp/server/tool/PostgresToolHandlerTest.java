@@ -359,6 +359,42 @@ class PostgresToolHandlerTest {
         verify(mockReader, never()).findMissingIndexes(anyString(), anyLong());
     }
 
+    @Test
+    @DisplayName("find_missing_indexes treats an explicit null minimum as the default")
+    void treatsNullMinimumAsTheDefaultOne() throws Exception {
+        when(mockReader.findMissingIndexes("public", 1024L * 1024))
+                .thenReturn(new PostgresModels.MissingIndexAnalysis(List.of()));
+        PostgresToolHandler handler = new PostgresToolHandler((url, user, pass) -> mockReader);
+        Map<String, Object> arguments = new HashMap<>();
+        arguments.put("url", "jdbc:postgresql://localhost:5432/mydb");
+        arguments.put("minTableSizeMb", null);
+
+        Map<String, Object> result = handler.execute("find_missing_indexes", arguments);
+
+        assertThat(result.get("isError")).isNull();
+        verify(mockReader).findMissingIndexes("public", 1024L * 1024);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"5", " 5 ", "\t5\n"})
+    void acceptsPaddedMinimumTableSize(String megabytes) throws Exception {
+        when(mockReader.findMissingIndexes("public", 5L * 1024 * 1024))
+                .thenReturn(new PostgresModels.MissingIndexAnalysis(List.of()));
+        PostgresToolHandler handler = new PostgresToolHandler((url, user, pass) -> mockReader);
+
+        Map<String, Object> result =
+                handler.execute(
+                        "find_missing_indexes",
+                        Map.of(
+                                "url",
+                                "jdbc:postgresql://localhost:5432/mydb",
+                                "minTableSizeMb",
+                                megabytes));
+
+        assertThat(result.get("isError")).isNull();
+        verify(mockReader).findMissingIndexes("public", 5L * 1024 * 1024);
+    }
+
     static Stream<Object> invalidMinimumTableSizes() {
         return Stream.of(
                 -1,
@@ -367,7 +403,6 @@ class PostgresToolHandlerTest {
                 new BigDecimal("5.0000000000000000001"),
                 "not-a-number",
                 true,
-                null,
                 8796093022208L,
                 Long.MAX_VALUE,
                 new BigInteger("9223372036854775808"),
