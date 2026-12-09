@@ -78,7 +78,7 @@ public class MemoryCommand implements Callable<Integer> {
             return 1;
         }
 
-        if ((topN <= 0 || topN > HeapHistogramReader.MAX_TOP_N)) {
+        if (topN <= 0 || topN > HeapHistogramReader.MAX_TOP_N) {
             System.err.println(
                     "[jvm-mcp] Error: --top must be between 1 and "
                             + HeapHistogramReader.MAX_TOP_N
@@ -252,7 +252,7 @@ public class MemoryCommand implements Callable<Integer> {
                                             + histogramError);
                         }
                     }
-                    return hist == null ? 1 : 0;
+                    return histogram && hist == null ? 1 : 0;
                 }
             } finally {
                 if (vm != null && !jmxManagerOwnsVm[0]) {
