@@ -251,8 +251,9 @@ public class JvmAttachService {
         if (vm != null) {
             try {
                 vm.detach();
-            } catch (IOException ignored) {
+            } catch (IOException e) {
                 // Detach errors are suppressed to ensure graceful cleanup
+                LOGGER.log(Logger.Level.DEBUG, "Failed to detach from JVM " + vm.id(), e);
             }
         }
     }
@@ -307,7 +308,8 @@ public class JvmAttachService {
             return Files.isDirectory(procWorkingDirectory)
                     ? procWorkingDirectory.toRealPath()
                     : null;
-        } catch (IOException | SecurityException ignored) {
+        } catch (IOException | SecurityException e) {
+            LOGGER.log(Logger.Level.DEBUG, "Failed to resolve working directory for PID " + pid, e);
             return null;
         }
     }

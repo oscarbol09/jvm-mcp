@@ -10,8 +10,11 @@ import static org.mockito.Mockito.when;
 import com.sun.tools.attach.AttachNotSupportedException;
 import com.sun.tools.attach.VirtualMachine;
 import com.sun.tools.attach.VirtualMachineDescriptor;
+import dev.jvmmcp.core.model.Framework;
 import dev.jvmmcp.core.model.JvmProcess;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -115,6 +118,51 @@ class JvmAttachServiceTest {
                 assertThat(jvms).hasSize(1);
                 assertThat(jvms.get(0).pid()).isEqualTo(targetPid);
                 assertThat(jvms.get(0).isAttachable()).isFalse();
+            }
+        }
+
+        @Test
+        @ResourceLock("os.name")
+        @DisplayName("listJvms falls back cleanly when resolving /proc/<pid>/cwd fails on Linux")
+        void shouldFallbackWhenResolveWorkingDirectoryFailsOnLinux() {
+            String originalOsName = System.getProperty("os.name");
+            System.setProperty("os.name", "Linux");
+            try {
+                long currentPid = 1000L;
+                long targetPid = 99999L;
+
+                ProcessHandle currentProcess = mock(ProcessHandle.class);
+                when(currentProcess.pid()).thenReturn(currentPid);
+
+                JvmAttachService service =
+                        new JvmAttachService(pid -> Optional.empty(), () -> currentProcess);
+
+                VirtualMachineDescriptor descriptor = mock(VirtualMachineDescriptor.class);
+                when(descriptor.id()).thenReturn(String.valueOf(targetPid));
+                when(descriptor.displayName()).thenReturn("com.example.Application");
+
+                try (MockedStatic<VirtualMachine> vmStatic = mockStatic(VirtualMachine.class);
+                        MockedStatic<Files> filesStatic = mockStatic(Files.class)) {
+                    vmStatic.when(VirtualMachine::list).thenReturn(List.of(descriptor));
+                    filesStatic
+                            .when(
+                                    () ->
+                                            Files.isDirectory(
+                                                    org.mockito.ArgumentMatchers.any(Path.class)))
+                            .thenThrow(new SecurityException("denied"));
+
+                    List<JvmProcess> jvms = service.listJvms();
+
+                    assertThat(jvms).hasSize(1);
+                    assertThat(jvms.get(0).pid()).isEqualTo(targetPid);
+                    assertThat(jvms.get(0).framework()).isEqualTo(Framework.PLAIN_JAVA);
+                }
+            } finally {
+                if (originalOsName == null) {
+                    System.clearProperty("os.name");
+                } else {
+                    System.setProperty("os.name", originalOsName);
+                }
             }
         }
 
