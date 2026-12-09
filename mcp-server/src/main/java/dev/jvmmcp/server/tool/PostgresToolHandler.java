@@ -214,12 +214,13 @@ public class PostgresToolHandler implements ToolHandler {
                 String rawSchema = ToolArgs.getStringArg(args, "schema", false);
                 String schema = PostgresSchemaReader.validateSchemaName(rawSchema);
                 long minTableSizeBytes = PostgresSchemaReader.DEFAULT_MIN_TABLE_SIZE_BYTES;
-                if (args != null && args.containsKey("minTableSizeMb")) {
+                Object rawMinTableSizeMb = args == null ? null : args.get("minTableSizeMb");
+                if (rawMinTableSizeMb != null) {
                     long minTableSizeMb = ToolArgs.getLongArg(args, "minTableSizeMb", true);
                     boolean wholeNumber;
                     try {
                         wholeNumber =
-                                new BigDecimal(args.get("minTableSizeMb").toString())
+                                new BigDecimal(rawMinTableSizeMb.toString().trim())
                                                 .compareTo(BigDecimal.valueOf(minTableSizeMb))
                                         == 0;
                     } catch (NumberFormatException e) {
