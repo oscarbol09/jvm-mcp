@@ -223,6 +223,21 @@ class ActuatorCommandTest {
     }
 
     @Test
+    @DisplayName("actuator command should reject an empty metric list")
+    void shouldRejectEmptyMetricList() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(out));
+            CommandLine cmd = new CommandLine(new JvmMcp());
+            int exitCode = cmd.execute("actuator", "--url", serverBaseUrl, "metrics/,");
+            assertThat(exitCode).isEqualTo(1);
+        } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
     @DisplayName("actuator command should query batch metrics successfully")
     void shouldQueryBatchMetrics() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();

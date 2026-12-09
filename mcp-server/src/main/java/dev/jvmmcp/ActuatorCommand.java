@@ -114,6 +114,11 @@ public class ActuatorCommand implements Callable<Integer> {
                                     .map(String::trim)
                                     .filter(s -> !s.isEmpty())
                                     .toList();
+                    if (metricList.isEmpty()) {
+                        System.err.println(
+                                "[jvm-mcp] Error: --endpoint metrics/ requires at least one metric name.");
+                        return 1;
+                    }
                     result = client.getMetricsBatch(metricList);
                 } else {
                     result = client.getMetric(metricName);
