@@ -2,6 +2,7 @@ package dev.jvmmcp.core.jmx;
 
 import com.sun.tools.attach.VirtualMachine;
 import java.io.IOException;
+import java.lang.System.Logger;
 import java.lang.management.ManagementFactory;
 import java.time.Duration;
 import java.util.Properties;
@@ -23,6 +24,7 @@ import javax.management.remote.JMXServiceURL;
 public class JmxConnectionManager implements AutoCloseable {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
+    private static final Logger LOGGER = System.getLogger(JmxConnectionManager.class.getName());
 
     @FunctionalInterface
     interface ConnectorFactory {
@@ -187,13 +189,19 @@ public class JmxConnectionManager implements AutoCloseable {
         if (connector != null) {
             try {
                 connector.close();
-            } catch (IOException ignored) {
+            } catch (IOException e) {
+                LOGGER.log(
+                        Logger.Level.DEBUG, "Could not close the JMX connector for PID " + pid, e);
             }
         }
         if (virtualMachine != null) {
             try {
                 virtualMachine.detach();
-            } catch (IOException ignored) {
+            } catch (IOException e) {
+                LOGGER.log(
+                        Logger.Level.DEBUG,
+                        "Could not detach the virtual machine for PID " + pid,
+                        e);
             }
         }
     }

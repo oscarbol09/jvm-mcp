@@ -7,6 +7,7 @@ import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.System.Logger;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ public class HeapHistogramReader {
     public static final int DEFAULT_TOP_N = 50;
     public static final int MAX_TOP_N = 1000;
     private static final int MAX_PARSED_LINES = 100_000;
+    private static final Logger LOGGER = System.getLogger(HeapHistogramReader.class.getName());
 
     /** Reads a live-only histogram using Attach first, with a JMX fallback. */
     public HeapHistogram readHistogram(
@@ -170,7 +172,12 @@ public class HeapHistogramReader {
                         try {
                             totalInstances = Long.parseLong(totalParts[1]);
                             totalBytes = Long.parseLong(totalParts[2]);
-                        } catch (NumberFormatException ignored) {
+                        } catch (NumberFormatException e) {
+                            LOGGER.log(
+                                    Logger.Level.DEBUG,
+                                    "Could not parse the totals line of the class histogram: "
+                                            + line,
+                                    e);
                         }
                     }
                     continue;
@@ -191,7 +198,11 @@ public class HeapHistogramReader {
                         if (items.size() < effectiveTopN) {
                             items.add(ClassHistogramItem.of(rank, instances, bytes, className));
                         }
-                    } catch (NumberFormatException ignored) {
+                    } catch (NumberFormatException e) {
+                        LOGGER.log(
+                                Logger.Level.DEBUG,
+                                "Could not parse the class histogram line: " + line,
+                                e);
                     }
                 }
             }

@@ -1,5 +1,7 @@
 package dev.jvmmcp.core.model;
 
+import java.lang.System.Logger;
+
 /** Individual frame in a thread execution stack trace. */
 public record ThreadStackFrame(
         String className,
@@ -7,6 +9,9 @@ public record ThreadStackFrame(
         String fileName,
         int lineNumber,
         boolean isNativeMethod) {
+
+    private static final Logger LOGGER = System.getLogger(ThreadStackFrame.class.getName());
+
     public static ThreadStackFrame from(StackTraceElement element) {
         if (element == null) {
             return new ThreadStackFrame("Unknown", "unknown", null, -1, false);
@@ -62,7 +67,11 @@ public record ThreadStackFrame(
             try {
                 int lineNumber = Integer.parseInt(sourceInfo.substring(colon + 1));
                 return new ThreadStackFrame(className, methodName, fileName, lineNumber, false);
-            } catch (NumberFormatException ignored) {
+            } catch (NumberFormatException e) {
+                LOGGER.log(
+                        Logger.Level.DEBUG,
+                        "Could not parse the line number in \"" + sourceInfo + "\"",
+                        e);
             }
         }
         return new ThreadStackFrame(
