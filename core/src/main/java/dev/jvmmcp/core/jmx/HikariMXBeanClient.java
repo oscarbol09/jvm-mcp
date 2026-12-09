@@ -80,8 +80,12 @@ public class HikariMXBeanClient implements HikariDiagnosticPort {
             int maximumPoolSize = -1;
             try {
                 maximumPoolSize = getMaximumPoolSize(poolName);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 // If PoolConfig MBean is missing, don't fail the entire stat reading
+                LOGGER.log(
+                        Logger.Level.DEBUG,
+                        "Could not read the maximum pool size for " + poolName,
+                        e);
             }
 
             double saturation = -1.0;

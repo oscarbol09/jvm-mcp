@@ -5,6 +5,7 @@ import dev.jvmmcp.core.model.ThreadStackFrame;
 import dev.jvmmcp.core.model.VirtualThreadSummary;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.io.IOException;
+import java.lang.System.Logger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +24,8 @@ import javax.management.ObjectName;
 public class VirtualThreadDumpReader {
 
     static final long MAX_DUMP_BYTES = 16L * 1024 * 1024;
+
+    private static final Logger LOGGER = System.getLogger(VirtualThreadDumpReader.class.getName());
 
     public static final class DumpTooLargeException extends RuntimeException {
         DumpTooLargeException(long actualBytes, long maxBytes) {
@@ -122,7 +125,11 @@ public class VirtualThreadDumpReader {
             if (tempFile != null) {
                 try {
                     Files.deleteIfExists(tempFile);
-                } catch (IOException ignored) {
+                } catch (IOException e) {
+                    LOGGER.log(
+                            Logger.Level.DEBUG,
+                            "Could not delete the temporary thread dump file " + tempFile,
+                            e);
                 }
             }
         }
@@ -283,7 +290,8 @@ public class VirtualThreadDumpReader {
         }
         try {
             return Long.parseLong(tidObj.toString());
-        } catch (NumberFormatException ignored) {
+        } catch (NumberFormatException e) {
+            LOGGER.log(Logger.Level.DEBUG, "Could not parse the thread id " + tidObj, e);
             return null;
         }
     }

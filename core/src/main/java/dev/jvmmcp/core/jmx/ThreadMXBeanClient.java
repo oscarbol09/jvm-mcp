@@ -3,6 +3,7 @@ package dev.jvmmcp.core.jmx;
 import dev.jvmmcp.core.model.*;
 import dev.jvmmcp.core.port.ThreadDiagnosticPort;
 import java.io.IOException;
+import java.lang.System.Logger;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
@@ -18,6 +19,7 @@ import javax.management.MBeanServerConnection;
 public class ThreadMXBeanClient implements ThreadDiagnosticPort {
 
     private static final int THREAD_INFO_BATCH_SIZE = 500;
+    private static final Logger LOGGER = System.getLogger(ThreadMXBeanClient.class.getName());
 
     private final MBeanServerConnection mbsc;
     private final VirtualThreadDumpReader virtualThreadReader;
@@ -92,8 +94,9 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
                         virtualThreadReader.readVirtualThreadSummary(threadIds).orElse(null);
             } catch (VirtualThreadDumpReader.DumpTooLargeException e) {
                 throw e;
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 // Keep virtualThreads as null to explicitly signal unavailable/unsupported
+                LOGGER.log(Logger.Level.DEBUG, "Could not read the virtual thread summary", e);
             }
         }
 
@@ -168,8 +171,9 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
                 virtualThreads = virtualThreadReader.readVirtualThreads(threadIds).orElse(null);
             } catch (VirtualThreadDumpReader.DumpTooLargeException e) {
                 throw e;
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 virtualThreads = null;
+                LOGGER.log(Logger.Level.DEBUG, "Could not read the virtual thread dump", e);
             }
         }
 
@@ -296,8 +300,9 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
                 threadMXBean.setThreadCpuTimeEnabled(true);
             }
             return threadMXBean.isThreadCpuTimeEnabled();
-        } catch (SecurityException | UnsupportedOperationException ignored) {
+        } catch (SecurityException | UnsupportedOperationException e) {
             // Monitoring may be prohibited by the target JVM's security configuration.
+            LOGGER.log(Logger.Level.DEBUG, "Could not enable thread CPU-time monitoring", e);
             return false;
         }
     }
@@ -311,8 +316,9 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
                 threadMXBean.setThreadContentionMonitoringEnabled(true);
             }
             return threadMXBean.isThreadContentionMonitoringEnabled();
-        } catch (SecurityException | UnsupportedOperationException ignored) {
+        } catch (SecurityException | UnsupportedOperationException e) {
             // A read-only target cannot turn monitoring on; blocked times are then unknown.
+            LOGGER.log(Logger.Level.DEBUG, "Could not enable thread contention monitoring", e);
             return false;
         }
     }
@@ -324,7 +330,8 @@ public class ThreadMXBeanClient implements ThreadDiagnosticPort {
                             ? threadMXBean.getThreadUserTime(threadId)
                             : threadMXBean.getThreadCpuTime(threadId);
             return availableCpuTime(timeNs);
-        } catch (SecurityException | UnsupportedOperationException ignored) {
+        } catch (SecurityException | UnsupportedOperationException e) {
+            LOGGER.log(Logger.Level.DEBUG, "Could not read the CPU time of thread " + threadId, e);
             return null;
         }
     }
