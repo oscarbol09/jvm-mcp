@@ -13,6 +13,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -72,39 +73,84 @@ public class PostgresSchemaReader implements AutoCloseable {
                     "usespnego",
                     "xmlfactoryfactory");
 
-    // LRU Cache for DataSources to prevent connection leaks across different databases
-    private static final Map<String, HikariDataSource> DATA_SOURCES =
-            new LinkedHashMap<>(16, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, HikariDataSource> eldest) {
-                    if (size() > MAX_CACHED_POOLS) {
-                        try {
-                            eldest.getValue().close();
-                        } catch (Exception ignored) {
-                        }
-                        return true;
-                    }
-                    return false;
-                }
-            };
+    // The cache and all pool lifecycle state are guarded by DATA_SOURCES. Eviction removes a
+    // pool from reuse, but active operations retain it until their JDBC resources have closed.
+    private static final Map<String, PoolEntry> DATA_SOURCES = new LinkedHashMap<>(16, 0.75f, true);
+    private static final Set<PoolEntry> RETIRED_POOLS = new HashSet<>();
+    private static boolean shuttingDown;
 
     static {
-        Runtime.getRuntime()
-                .addShutdownHook(
-                        new Thread(
-                                () -> {
-                                    synchronized (DATA_SOURCES) {
-                                        DATA_SOURCES
-                                                .values()
-                                                .forEach(
-                                                        ds -> {
-                                                            try {
-                                                                ds.close();
-                                                            } catch (Exception ignored) {
-                                                            }
-                                                        });
-                                    }
-                                }));
+        Runtime.getRuntime().addShutdownHook(new Thread(PostgresSchemaReader::closeDataSources));
+    }
+
+    private static void closeDataSources() {
+        List<PoolEntry> pools = new ArrayList<>();
+        synchronized (DATA_SOURCES) {
+            shuttingDown = true;
+            Set<PoolEntry> livePools = new HashSet<>(DATA_SOURCES.values());
+            livePools.addAll(RETIRED_POOLS);
+            for (PoolEntry pool : livePools) {
+                if (!pool.closeStarted) {
+                    pool.closeStarted = true;
+                    pools.add(pool);
+                }
+            }
+            DATA_SOURCES.clear();
+            RETIRED_POOLS.clear();
+        }
+        pools.forEach(PostgresSchemaReader::closePool);
+    }
+
+    private static void closePool(PoolEntry pool) {
+        try {
+            pool.dataSource.close();
+        } catch (Exception e) {
+            // Driver exception messages may contain connection URLs or credentials.
+            LOGGER.log(
+                    Logger.Level.DEBUG,
+                    "Failed to close PostgreSQL pool ({0})",
+                    e.getClass().getName());
+        }
+    }
+
+    private static final class PoolEntry {
+        private final HikariDataSource dataSource;
+        private int activeCalls;
+        private boolean retired;
+        private boolean closeStarted;
+
+        private PoolEntry(HikariDataSource dataSource) {
+            this.dataSource = dataSource;
+        }
+    }
+
+    private static final class PoolLease implements AutoCloseable {
+        private final PoolEntry pool;
+        private boolean released;
+
+        private PoolLease(PoolEntry pool) {
+            this.pool = pool;
+        }
+
+        private Connection getConnection() throws SQLException {
+            return pool.dataSource.getConnection();
+        }
+
+        @Override
+        public void close() {
+            boolean closePool = false;
+            synchronized (DATA_SOURCES) {
+                if (released) return;
+                released = true;
+                pool.activeCalls--;
+                if (pool.retired && pool.activeCalls == 0 && !pool.closeStarted) {
+                    pool.closeStarted = true;
+                    RETIRED_POOLS.remove(pool);
+                    closePool = true;
+                }
+            }
+            if (closePool) closePool(pool);
+        }
     }
 
     private final String jdbcUrl;
@@ -318,13 +364,15 @@ public class PostgresSchemaReader implements AutoCloseable {
         future.cancel(true);
     }
 
-    private Connection getConnection() throws SQLException {
+    private PoolLease acquirePool() throws SQLException {
         String cacheKey = buildCacheKey(jdbcUrl, username, password);
 
-        HikariDataSource ds;
+        PoolEntry pool;
+        PoolEntry idleEviction = null;
         synchronized (DATA_SOURCES) {
-            ds = DATA_SOURCES.get(cacheKey);
-            if (ds == null) {
+            if (shuttingDown) throw new SQLException("PostgreSQL pool cache is shutting down");
+            pool = DATA_SOURCES.get(cacheKey);
+            if (pool == null) {
                 HikariConfig config = new HikariConfig();
                 config.setJdbcUrl(jdbcUrl);
                 if (username != null && !username.isBlank()) {
@@ -339,17 +387,32 @@ public class PostgresSchemaReader implements AutoCloseable {
                 config.setReadOnly(
                         true); // Optimization: Schema introspection is strictly read-only
 
-                ds = new HikariDataSource(config);
-                DATA_SOURCES.put(cacheKey, ds);
+                pool = new PoolEntry(new HikariDataSource(config));
+                DATA_SOURCES.put(cacheKey, pool);
+                if (DATA_SOURCES.size() > MAX_CACHED_POOLS) {
+                    var eldest = DATA_SOURCES.entrySet().iterator();
+                    PoolEntry evicted = eldest.next().getValue();
+                    eldest.remove();
+                    evicted.retired = true;
+                    if (evicted.activeCalls == 0) {
+                        evicted.closeStarted = true;
+                        idleEviction = evicted;
+                    } else {
+                        RETIRED_POOLS.add(evicted);
+                    }
+                }
             }
+            pool.activeCalls++;
         }
 
-        return ds.getConnection();
+        if (idleEviction != null) closePool(idleEviction);
+        return new PoolLease(pool);
     }
 
     public SchemaInfo inspectSchema(String schemaName) throws SQLException {
         String safeSchema = validateSchemaName(schemaName);
-        try (Connection conn = getConnection()) {
+        try (PoolLease pool = acquirePool();
+                Connection conn = pool.getConnection()) {
             List<TableInfo> tables = getTables(conn, safeSchema);
             List<IndexInfo> indexes = getIndexes(conn, safeSchema);
             List<ForeignKeyInfo> fks = getForeignKeys(conn, safeSchema);
@@ -573,7 +636,8 @@ public class PostgresSchemaReader implements AutoCloseable {
                 seq_tup_read DESC
             LIMIT 20
             """;
-        try (Connection conn = getConnection();
+        try (PoolLease pool = acquirePool();
+                Connection conn = pool.getConnection();
                 PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
             ps.setString(1, safeSchema);
@@ -611,7 +675,8 @@ public class PostgresSchemaReader implements AutoCloseable {
     public SlowQueryAnalysis findSlowQueries(int limit) throws SQLException {
         int effectiveLimit = slowQueryLimit(limit);
         String extensionSchema = null;
-        try (Connection conn = getConnection()) {
+        try (PoolLease pool = acquirePool();
+                Connection conn = pool.getConnection()) {
             try (Statement stmt = conn.createStatement()) {
                 stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
                 extensionSchema =
