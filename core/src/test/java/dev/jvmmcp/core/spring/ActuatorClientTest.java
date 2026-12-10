@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -819,5 +820,50 @@ class ActuatorClientTest {
             releaseLatch.countDown();
             server.removeContext(stalledContext);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "attacker.nip.io",
+                "evil.example",
+                "localhost.evil.com",
+                "localhost.",
+                "localtest.me"
+            })
+    void testSSRFProtectionRejectsArbitraryDomainsAgainstDnsRebinding(String host) {
+        assertThatThrownBy(() -> new ActuatorClient("http://" + host + ":8080", ActuatorAuth.NONE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "SSRF Protection: Actuator URL host must be localhost or a literal loopback IP");
+    }
+
+    @Test
+    void testSSRFProtectionAcceptsCaseInsensitiveLocalhost() {
+        ActuatorClient upperLocalhost =
+                new ActuatorClient("http://LOCALHOST:" + port, ActuatorAuth.NONE);
+        assertThat(upperLocalhost.getHealth()).isEqualTo("{\"status\":\"UP\"}");
+    }
+
+    @Test
+    void testBatchMetricsEnforcesMaxBatchSize() {
+        List<String> exactlyMax =
+                IntStream.rangeClosed(1, ActuatorClient.MAX_BATCH_METRICS)
+                        .mapToObj(i -> "metric." + i)
+                        .toList();
+        String batchResult = client.getMetricsBatch(exactlyMax);
+        assertThat(batchResult)
+                .contains(
+                        "\"metric.1\": {\"names\":[\"jvm.memory.used\"]}",
+                        "\"metric.50\": {\"names\":[\"jvm.memory.used\"]}");
+
+        List<String> tooMany =
+                IntStream.rangeClosed(1, ActuatorClient.MAX_BATCH_METRICS + 1)
+                        .mapToObj(i -> "metric." + i)
+                        .toList();
+        assertThatThrownBy(() -> client.getMetricsBatch(tooMany))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Too many metrics")
+                .hasMessageContaining("50");
     }
 }

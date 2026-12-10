@@ -1,14 +1,12 @@
 package dev.jvmmcp.core.spring;
 
 import com.sun.tools.attach.VirtualMachine;
+import java.lang.System.Logger;
 import java.net.ConnectException;
-import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.security.GeneralSecurityException;
-import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,12 +16,10 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLEngine;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509ExtendedTrustManager;
 
 public class ActuatorProbe {
+
+    private static final Logger LOGGER = System.getLogger(ActuatorProbe.class.getName());
 
     private static final long MAX_PAYLOAD_SIZE = 30L * 1024 * 1024;
 
@@ -58,51 +54,13 @@ public class ActuatorProbe {
                         .followRedirects(HttpClient.Redirect.NEVER);
 
         if (auth.insecure()) {
-            builder.sslContext(trustAllSslContext());
+            builder.sslContext(ActuatorTlsSupport.trustAllSslContext());
         }
 
         return builder.build();
     }
 
-    private static SSLContext trustAllSslContext() {
-        try {
-            SSLContext context = SSLContext.getInstance("TLSv1.3");
-            context.init(null, new TrustManager[] {new TrustAllManager()}, null);
-            return context;
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("Unable to initialise insecure TLS context", e);
-        }
-    }
-
-    private static final class TrustAllManager extends X509ExtendedTrustManager {
-
-        @Override
-        public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-
-        @Override
-        public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-
-        @Override
-        public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) {}
-
-        @Override
-        public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) {}
-
-        @Override
-        public void checkClientTrusted(
-                X509Certificate[] chain, String authType, SSLEngine engine) {}
-
-        @Override
-        public void checkServerTrusted(
-                X509Certificate[] chain, String authType, SSLEngine engine) {}
-
-        @Override
-        public X509Certificate[] getAcceptedIssuers() {
-            return new X509Certificate[0];
-        }
-    }
-
-    private HttpRequest.Builder newRequest(String urlStr, Duration timeout) {
+    private HttpRequest.Builder newRequest(String urlStr, Duration timeout, boolean sendAuth) {
         URI originalUri = validateUrl(urlStr);
         HttpRequest.Builder builder =
                 HttpRequest.newBuilder()
@@ -111,7 +69,9 @@ public class ActuatorProbe {
                         .header("Accept", "application/json")
                         .header("Accept-Encoding", "gzip, deflate");
 
-        auth.authorizationHeader().ifPresent(value -> builder.header("Authorization", value));
+        if (sendAuth) {
+            auth.authorizationHeader().ifPresent(value -> builder.header("Authorization", value));
+        }
 
         return builder;
     }
@@ -147,6 +107,7 @@ public class ActuatorProbe {
         if (host == null) {
             throw new IllegalArgumentException("SSRF Protection: Malformed or missing host in URL");
         }
+        ActuatorClient.validateLiteralOrLocalhostHost(host);
         ActuatorClient.validateLoopbackHost(host);
         return uri;
     }
@@ -164,11 +125,13 @@ public class ActuatorProbe {
             return Optional.empty();
         }
 
-        Map<Integer, Boolean> candidatePorts = extractCandidatePorts(vm);
+        Map<Integer, CandidatePort> candidatePorts = extractCandidatePorts(vm);
 
-        for (Map.Entry<Integer, Boolean> candidate : candidatePorts.entrySet()) {
-            int port = candidate.getKey();
-            Optional<ProbeHit> hit = probePortInternal(port, candidate.getValue());
+        for (Map.Entry<Integer, CandidatePort> entry : candidatePorts.entrySet()) {
+            int port = entry.getKey();
+            CandidatePort candidate = entry.getValue();
+            Optional<ProbeHit> hit =
+                    probePortInternal(port, candidate.preferHttps(), candidate.explicit(), true);
 
             if (hit.isPresent()) {
                 return Optional.of(
@@ -182,10 +145,11 @@ public class ActuatorProbe {
     }
 
     public Optional<String> probePort(int port) {
-        return probePortInternal(port, false).map(ProbeHit::body);
+        return probePortInternal(port, false, true, false).map(ProbeHit::body);
     }
 
-    private Optional<ProbeHit> probePortInternal(int port, boolean preferHttps) {
+    private Optional<ProbeHit> probePortInternal(
+            int port, boolean preferHttps, boolean allowAuth, boolean challengeAuthFirst) {
         String[] candidatePaths = {"/actuator/beans", "/beans"};
         List<String> schemes = preferHttps ? List.of("https", "http") : List.of("http", "https");
 
@@ -194,11 +158,26 @@ public class ActuatorProbe {
                 String url = scheme + "://127.0.0.1:" + port + path;
 
                 try {
-                    HttpRequest request = newRequest(url, Duration.ofMillis(1500)).GET().build();
+                    boolean sendAuth = allowAuth && !challengeAuthFirst;
+                    HttpRequest request =
+                            newRequest(url, Duration.ofMillis(1500), sendAuth).GET().build();
                     HttpResponse<String> response =
                             httpClient.send(
                                     request,
                                     HttpPayloadHandlers.limitingStringHandler(MAX_PAYLOAD_SIZE));
+
+                    if (allowAuth
+                            && challengeAuthFirst
+                            && auth.hasCredentials()
+                            && (response.statusCode() == 401 || response.statusCode() == 403)) {
+                        HttpRequest authRequest =
+                                newRequest(url, Duration.ofMillis(1500), true).GET().build();
+                        response =
+                                httpClient.send(
+                                        authRequest,
+                                        HttpPayloadHandlers.limitingStringHandler(
+                                                MAX_PAYLOAD_SIZE));
+                    }
 
                     if (response.statusCode() == 200
                             && response.body() != null
@@ -207,7 +186,15 @@ public class ActuatorProbe {
                     }
                 } catch (ConnectException e) {
                     return Optional.empty();
-                } catch (Exception ignored) {
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return Optional.empty();
+                } catch (Exception e) {
+                    LOGGER.log(
+                            Logger.Level.DEBUG,
+                            "Probe attempt failed for {0}: {1}",
+                            url,
+                            e.getMessage());
                 }
             }
         }
@@ -225,7 +212,7 @@ public class ActuatorProbe {
         // Validate before modifying the URL so normalization cannot hide forbidden components.
         validateUrl(baseUrl);
         for (String targetUrl : candidateBeansUrls(baseUrl)) {
-            HttpRequest request = newRequest(targetUrl, Duration.ofSeconds(3)).GET().build();
+            HttpRequest request = newRequest(targetUrl, Duration.ofSeconds(3), true).GET().build();
             try {
                 HttpResponse<String> response =
                         httpClient.send(
@@ -235,7 +222,15 @@ public class ActuatorProbe {
                 if (response.statusCode() == 200 && response.body() != null) {
                     return Optional.of(response.body());
                 }
-            } catch (Exception ignored) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return Optional.empty();
+            } catch (Exception e) {
+                LOGGER.log(
+                        Logger.Level.DEBUG,
+                        "Fetch attempt failed for {0}: {1}",
+                        targetUrl,
+                        e.getMessage());
             }
         }
 
@@ -273,8 +268,8 @@ public class ActuatorProbe {
         return value;
     }
 
-    private Map<Integer, Boolean> extractCandidatePorts(VirtualMachine vm) {
-        Map<Integer, Boolean> ports = new LinkedHashMap<>();
+    private Map<Integer, CandidatePort> extractCandidatePorts(VirtualMachine vm) {
+        Map<Integer, CandidatePort> ports = new LinkedHashMap<>();
 
         try {
             Properties sysProps = vm.getSystemProperties();
@@ -310,18 +305,22 @@ public class ActuatorProbe {
             addPortFromProperty(ports, agentProps.getProperty("server.port"), serverSsl);
 
             addCommandLinePorts(ports, command, mgmtSsl, serverSsl);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            LOGGER.log(
+                    Logger.Level.DEBUG,
+                    "Failed to inspect VM properties for Actuator ports: {0}",
+                    e.getMessage());
         }
 
-        ports.putIfAbsent(8080, false);
-        ports.putIfAbsent(8081, false);
-        ports.putIfAbsent(9090, false);
+        ports.putIfAbsent(8080, new CandidatePort(false, false));
+        ports.putIfAbsent(8081, new CandidatePort(false, false));
+        ports.putIfAbsent(9090, new CandidatePort(false, false));
 
         return ports;
     }
 
     private void addCommandLinePorts(
-            Map<Integer, Boolean> ports, String command, boolean mgmtSsl, boolean serverSsl) {
+            Map<Integer, CandidatePort> ports, String command, boolean mgmtSsl, boolean serverSsl) {
         if (command == null || command.isBlank()) {
             return;
         }
@@ -368,14 +367,25 @@ public class ActuatorProbe {
         return management;
     }
 
-    private void addPortFromProperty(Map<Integer, Boolean> ports, String portStr, boolean sslHint) {
+    private void addPortFromProperty(
+            Map<Integer, CandidatePort> ports, String portStr, boolean sslHint) {
         if (portStr != null && !portStr.isBlank()) {
             try {
                 int port = Integer.parseInt(portStr.trim());
                 if (port > 0 && port <= 65535) {
-                    ports.merge(port, sslHint, Boolean::logicalOr);
+                    ports.merge(
+                            port,
+                            new CandidatePort(sslHint, true),
+                            (existing, added) ->
+                                    new CandidatePort(
+                                            existing.preferHttps() || added.preferHttps(),
+                                            existing.explicit() || added.explicit()));
                 }
-            } catch (NumberFormatException ignored) {
+            } catch (NumberFormatException e) {
+                LOGGER.log(
+                        Logger.Level.DEBUG,
+                        "Ignoring non-numeric Actuator port property: {0}",
+                        portStr);
             }
         }
     }
@@ -385,6 +395,8 @@ public class ActuatorProbe {
     }
 
     public record ProbeResult(String url, String rawJson) {}
+
+    private record CandidatePort(boolean preferHttps, boolean explicit) {}
 
     private record ProbeHit(String scheme, String body) {}
 }

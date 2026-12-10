@@ -15,7 +15,6 @@ import com.sun.net.httpserver.HttpsServer;
 import com.sun.tools.attach.VirtualMachine;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Constructor;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -451,11 +450,7 @@ class ActuatorProbeTest {
         ActuatorProbe probe = new ActuatorProbe(auth);
         assertThat(probe).isNotNull();
 
-        Class<?> trustAllClass =
-                Class.forName("dev.jvmmcp.core.spring.ActuatorProbe$TrustAllManager");
-        Constructor<?> ctor = trustAllClass.getDeclaredConstructor();
-        ctor.setAccessible(true);
-        X509ExtendedTrustManager manager = (X509ExtendedTrustManager) ctor.newInstance();
+        X509ExtendedTrustManager manager = new ActuatorTlsSupport.TrustAllManager();
 
         manager.checkClientTrusted(new X509Certificate[0], "RSA");
         manager.checkServerTrusted(new X509Certificate[0], "RSA");
@@ -757,5 +752,16 @@ class ActuatorProbeTest {
 
         assertThat(result).isEmpty();
         assertThat(redirectedRequests.get()).isZero();
+    }
+
+    @Test
+    @DisplayName("fetchFromUrl rejects non-localhost domains to prevent DNS rebinding")
+    void shouldRejectArbitraryDomainsAgainstDnsRebinding() {
+        ActuatorProbe probe = new ActuatorProbe();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> probe.fetchFromUrl("http://localtest.me:8080"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "SSRF Protection: Actuator URL host must be localhost or a literal loopback IP");
     }
 }

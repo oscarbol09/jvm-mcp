@@ -2,6 +2,7 @@ package dev.jvmmcp;
 
 import dev.jvmmcp.core.attach.AttachResult;
 import dev.jvmmcp.core.attach.JvmAttachService;
+import dev.jvmmcp.core.spring.ActuatorClient;
 import dev.jvmmcp.server.protocol.McpDispatcher;
 import dev.jvmmcp.server.tool.ActuatorToolHandler;
 import dev.jvmmcp.server.tool.JvmDiagnosticToolHandler;
@@ -94,7 +95,9 @@ public class ServeCommand implements Callable<Integer> {
         try (ToolRegistry registry = new ToolRegistry()) {
             registry.register(JvmDiagnosticToolHandler.withDefaultPid(attachService, targetPid));
             registry.register(new PostgresToolHandler());
-            registry.register(new ActuatorToolHandler(actuatorUrl));
+            registry.register(
+                    new ActuatorToolHandler(
+                            ActuatorClient::new, System::getenv, actuatorUrl, true));
             registry.register(SpringBeansToolHandler.withDefaultPid(attachService, targetPid));
 
             InputStream in =

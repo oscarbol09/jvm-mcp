@@ -2,10 +2,14 @@ package dev.jvmmcp.server.tool;
 
 import dev.jvmmcp.core.spring.ActuatorAuth;
 import dev.jvmmcp.core.spring.ActuatorClient;
+import java.lang.System.Logger;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
@@ -19,9 +23,13 @@ public class ActuatorToolHandler implements ToolHandler {
         ActuatorClient create(String url, ActuatorAuth auth);
     }
 
+    private static final Logger LOGGER = System.getLogger(ActuatorToolHandler.class.getName());
+
     private final ActuatorClientFactory clientFactory;
     private final Function<String, String> envProvider;
     private final String defaultUrl;
+    private final boolean requireConfiguredUrlForEnvAuth;
+    private final AtomicBoolean warnedUnboundEnvAuth = new AtomicBoolean();
 
     public ActuatorToolHandler() {
         this(ActuatorClient::new, System::getenv);
@@ -44,9 +52,18 @@ public class ActuatorToolHandler implements ToolHandler {
             ActuatorClientFactory clientFactory,
             Function<String, String> envProvider,
             String defaultUrl) {
+        this(clientFactory, envProvider, defaultUrl, false);
+    }
+
+    public ActuatorToolHandler(
+            ActuatorClientFactory clientFactory,
+            Function<String, String> envProvider,
+            String defaultUrl,
+            boolean requireConfiguredUrlForEnvAuth) {
         this.clientFactory = clientFactory;
         this.envProvider = envProvider;
         this.defaultUrl = defaultUrl;
+        this.requireConfiguredUrlForEnvAuth = requireConfiguredUrlForEnvAuth;
     }
 
     private List<String> requiredUrlArguments() {
@@ -115,7 +132,7 @@ public class ActuatorToolHandler implements ToolHandler {
                                                         "type",
                                                         "string",
                                                         "description",
-                                                        "Optional comma-separated list of metric names (e.g. jvm.memory.used,jvm.threads.live)")),
+                                                        "Optional comma-separated list of metric names, max 50 (e.g. jvm.memory.used,jvm.threads.live)")),
                                 "required",
                                 requiredUrlArguments())),
                 Map.of(
@@ -141,26 +158,19 @@ public class ActuatorToolHandler implements ToolHandler {
 
     @Override
     public Map<String, Object> execute(String toolName, Map<String, Object> args) throws Exception {
-        String url = ToolArgs.getStringArg(args, "url", false);
-
-        if (url == null || url.isBlank()) {
-            url = defaultUrl;
-        }
+        String explicitUrl = ToolArgs.getStringArg(args, "url", false);
+        boolean hasDefaultUrl = defaultUrl != null && !defaultUrl.isBlank();
+        String url = (explicitUrl == null || explicitUrl.isBlank()) ? defaultUrl : explicitUrl;
 
         if (url == null || url.isBlank()) {
             throw new IllegalArgumentException("Missing required argument: url");
         }
-        String user = envProvider.apply("ACTUATOR_USER");
-        String password = envProvider.apply("ACTUATOR_PASSWORD");
-        String token = envProvider.apply("ACTUATOR_TOKEN");
-        boolean insecure = "true".equalsIgnoreCase(envProvider.apply("ACTUATOR_INSECURE"));
 
-        ActuatorAuth auth = new ActuatorAuth(user, password, token, insecure);
-        auth.validate()
-                .ifPresent(
-                        error -> {
-                            throw new IllegalArgumentException(error);
-                        });
+        ActuatorAuth auth = resolveAuth(hasDefaultUrl);
+        if (hasDefaultUrl && auth.hasCredentials() && !sameOrigin(defaultUrl, url)) {
+            throw new IllegalArgumentException(
+                    "SSRF Protection: Configured Actuator credentials can only be used with the configured --actuator origin");
+        }
 
         ActuatorClient client = clientFactory.create(url, auth);
         List<Map<String, Object>> content = new ArrayList<>();
@@ -191,5 +201,70 @@ public class ActuatorToolHandler implements ToolHandler {
         }
 
         return Map.of("content", content);
+    }
+
+    private ActuatorAuth resolveAuth(boolean hasDefaultUrl) {
+        String user = envProvider.apply("ACTUATOR_USER");
+        String password = envProvider.apply("ACTUATOR_PASSWORD");
+        String token = envProvider.apply("ACTUATOR_TOKEN");
+        boolean insecure = "true".equalsIgnoreCase(envProvider.apply("ACTUATOR_INSECURE"));
+
+        if (requireConfiguredUrlForEnvAuth && !hasDefaultUrl) {
+            boolean hasAnyEnvAuth =
+                    notBlank(user) || (password != null && !password.isEmpty()) || notBlank(token);
+            if (hasAnyEnvAuth && warnedUnboundEnvAuth.compareAndSet(false, true)) {
+                LOGGER.log(
+                        Logger.Level.WARNING,
+                        "Ignoring ACTUATOR_* environment credentials because --actuator is not configured.");
+            }
+            return ActuatorAuth.NONE;
+        }
+
+        ActuatorAuth auth = new ActuatorAuth(user, password, token, insecure);
+        auth.validate()
+                .ifPresent(
+                        error -> {
+                            throw new IllegalArgumentException(error);
+                        });
+        return auth;
+    }
+
+    private static boolean sameOrigin(String firstUrl, String secondUrl) {
+        URI first = parseOriginUri(firstUrl);
+        URI second = parseOriginUri(secondUrl);
+        String firstScheme = first.getScheme().toLowerCase(Locale.ROOT);
+        String secondScheme = second.getScheme().toLowerCase(Locale.ROOT);
+        return firstScheme.equals(secondScheme)
+                && first.getHost().equalsIgnoreCase(second.getHost())
+                && effectivePort(first, firstScheme) == effectivePort(second, secondScheme);
+    }
+
+    private static URI parseOriginUri(String url) {
+        URI uri;
+        try {
+            uri = URI.create(url.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("SSRF Protection: Malformed Actuator URL");
+        }
+        if (uri.getScheme() == null || uri.getHost() == null) {
+            throw new IllegalArgumentException(
+                    "SSRF Protection: Malformed or missing scheme/host in Actuator URL");
+        }
+        if (uri.getUserInfo() != null) {
+            throw new IllegalArgumentException(
+                    "SSRF Protection: UserInfo not permitted in Actuator URL");
+        }
+        return uri;
+    }
+
+    private static int effectivePort(URI uri, String lowerScheme) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equals(lowerScheme) ? 443 : 80;
+    }
+
+    private static boolean notBlank(String value) {
+        return value != null && !value.isBlank();
     }
 }

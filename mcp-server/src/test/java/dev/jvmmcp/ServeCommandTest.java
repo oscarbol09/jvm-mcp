@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.sun.net.httpserver.HttpServer;
 import dev.jvmmcp.core.attach.AttachResult;
 import dev.jvmmcp.core.attach.JvmAttachService;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -589,5 +593,50 @@ class ServeCommandTest {
         org.mockito.Mockito.verify(mockAttachService).attach(pid);
         org.mockito.Mockito.verify(mockAttachService, org.mockito.Mockito.never())
                 .detach(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("--actuator configures default Actuator URL for serve tools")
+    void shouldUseConfiguredActuatorUrlInServeTools() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/actuator/health",
+                exchange -> {
+                    byte[] body = "{\"status\":\"UP\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, body.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(body);
+                    }
+                });
+        server.start();
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(out));
+            String input =
+                    "{\"jsonrpc\": \"2.0\", \"id\": 20, \"method\": \"tools/call\", \"params\": {\"name\": \"get_actuator_health\", \"arguments\": {}}}\n";
+            ServeCommand command =
+                    new ServeCommand(
+                            mockAttachService,
+                            new java.io.ByteArrayInputStream(
+                                    input.getBytes(StandardCharsets.UTF_8)));
+            command.actuatorUrl = baseUrl;
+            command.transport = "stdio";
+
+            assertThat(command.call()).isZero();
+
+            Map<String, Object> response = SimpleJson.parseObject(out.toString().trim());
+            Map<String, Object> result = asMap(response.get("result"));
+            assertThat(result).isNotNull();
+            assertThat(result.get("isError")).isNull();
+            List<Map<String, Object>> content = asListOfMaps(result.get("content"));
+            assertThat(content).isNotNull();
+            assertThat(content.get(0).get("text")).isEqualTo("{\"status\":\"UP\"}");
+        } finally {
+            System.setOut(originalOut);
+            server.stop(0);
+        }
     }
 }
