@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -36,6 +37,7 @@ class PostgresSchemaReaderPoolLifecycleTest {
     private final List<PostgresSchemaReader> readers = new ArrayList<>();
     private final List<CountDownLatch> gates = new ArrayList<>();
     private final Map<HikariDataSource, Fixture> fixtures = new IdentityHashMap<>();
+    private final Map<HikariDataSource, HikariConfig> configs = new IdentityHashMap<>();
     private ExecutorService workers;
     private MockedConstruction<HikariDataSource> pools;
 
@@ -50,6 +52,11 @@ class PostgresSchemaReaderPoolLifecycleTest {
                         (pool, context) -> {
                             Fixture fixture = fixture(pool);
                             fixtures.put(pool, fixture);
+                            if (!context.arguments().isEmpty()
+                                    && context.arguments().getFirst()
+                                            instanceof HikariConfig config) {
+                                configs.put(pool, config);
+                            }
                             when(pool.getConnection()).thenReturn(fixture.connection());
                         });
     }
@@ -408,6 +415,16 @@ class PostgresSchemaReaderPoolLifecycleTest {
         verify(fixture.pool()).close();
         other.findMissingIndexes("public");
         assertThat(cache()).hasSize(5);
+    }
+
+    @Test
+    void poolConfigEnforcesReadOnlyAndPgJdbcReadOnlyModeAlways() throws Exception {
+        seed(Operation.SCHEMA);
+        HikariConfig config = configs.get(latest().pool());
+        assertThat(config).isNotNull();
+        assertThat(config.isReadOnly()).isTrue();
+        assertThat(config.getDataSourceProperties().getProperty("readOnlyMode"))
+                .isEqualTo("always");
     }
 
     private PostgresSchemaReader seed(Operation operation) throws Exception {
