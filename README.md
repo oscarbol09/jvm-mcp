@@ -237,7 +237,7 @@ Add `jvm-mcp` to your `claude_desktop_config.json`:
 > "args": ["serve", "--attach", "45231"]
 > ```
 > or `"args": ["serve", "--actuator", "http://localhost:8080"]`.
-> When configured, the server marks `pid` and `url` as optional in tool schemas, so AI assistants can call tools without needing to pass or ask for target parameters every time. Explicit arguments in tool calls continue to take precedence.
+> When configured, the server marks `pid` and `url` as optional in tool schemas, so AI assistants can call tools without needing to pass or ask for target parameters every time. Explicit arguments in tool calls continue to take precedence. Environment credentials (`ACTUATOR_USER`, `ACTUATOR_PASSWORD`, `ACTUATOR_TOKEN`) in `serve` are bound strictly to the origin configured via `--actuator` and are omitted otherwise.
 
 ### Cursor / Windsurf
 
@@ -338,7 +338,7 @@ The server exposes 15 diagnostic tools to AI assistants:
 | `find_missing_indexes` | High sequential scan tables with low index usage via `pg_stat_user_tables`. | `url` (string), `user` / `password` (string, optional), `schema` (string, optional), `minTableSizeMb` (integer, optional, default 1, range 0..8796093022207) |
 | `find_slow_queries` | Query profiles from `pg_stat_statements`, ranked by cumulative execution time. Reports total, mean, and maximum execution times in milliseconds. | `url` (string), `user` / `password` (string, optional), `limit` (integer, optional, default 20, range 1..100) |
 | `get_actuator_health` | Recursively parsed Spring Boot `/actuator/health` component status. | `url` (string) |
-| `get_actuator_metrics` | Batch or individual diagnostic metric values from `/actuator/metrics`. | `url` (string), `metrics` (string, optional) |
+| `get_actuator_metrics` | Batch or individual diagnostic metric values from `/actuator/metrics`. | `url` (string), `metrics` (string, optional, max 50 comma-separated names) |
 | `get_actuator_startup` | Startup timeline and slowest beans from `/actuator/startup`. | `url` (string) |
 
 Every tool publishes a human-readable `title` and an object `inputSchema` with
