@@ -276,12 +276,8 @@ class ToolArgsTest {
                 Arguments.of(new BigInteger("-18446744073709551617"), -100),
                 Arguments.of(new BigDecimal("1E+2147483647"), 100),
                 Arguments.of(new BigDecimal("-1E+2147483647"), -100),
-                Arguments.of(new BigDecimal("1E-2147483647"), 0),
-                Arguments.of(new BigDecimal("99.999999999999999999"), 99),
                 Arguments.of(Double.MAX_VALUE, 100),
                 Arguments.of(-Double.MAX_VALUE, -100),
-                Arguments.of(99.9, 99),
-                Arguments.of(-99.9, -99),
                 Arguments.of(-100, -100),
                 Arguments.of(100, 100));
     }
@@ -384,6 +380,38 @@ class ToolArgsTest {
         assertThatThrownBy(() -> ToolArgs.getLongArg(args, "pid", true))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Argument 'pid'");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "3000000000, 100",
+        "-3000000000, 1",
+        "' 99999999999999999999 ', 100",
+        "1E+3, 100",
+        "50.00, 50"
+    })
+    void clampsLargeIntegralNumericStrings(String value, int expected) {
+        assertThat(ToolArgs.getIntArg(Map.of("limit", value), "limit", 10, 1, 100))
+                .isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @MethodSource("fractionalNumbers")
+    void rejectsFractionalIntegerArguments(Object value) {
+        assertThatThrownBy(() -> ToolArgs.getIntArg(Map.of("limit", value), "limit", 10, 1, 100))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Argument 'limit' must be a whole number");
+    }
+
+    static Stream<Object> fractionalNumbers() {
+        return Stream.of(
+                10.9,
+                -99.9,
+                10.5f,
+                new BigDecimal("99.999999999999999999"),
+                new BigDecimal("1E-2147483647"),
+                "10.9",
+                " -0.5 ");
     }
 
     @Test
