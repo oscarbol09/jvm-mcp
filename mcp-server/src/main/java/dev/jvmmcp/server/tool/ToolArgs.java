@@ -93,13 +93,17 @@ public final class ToolArgs {
             }
         } else if (val instanceof String s && !s.isBlank()) {
             try {
-                parsed = BigDecimal.valueOf(Integer.parseInt(s.trim()));
+                parsed = new BigDecimal(s.trim());
             } catch (NumberFormatException e) {
                 throw new IllegalArgumentException(
                         "Argument '" + key + "' must be a number, got: " + s);
             }
         } else {
             throw new IllegalArgumentException("Argument '" + key + "' must be a number");
+        }
+        if (parsed.signum() != 0 && parsed.stripTrailingZeros().scale() > 0) {
+            throw new IllegalArgumentException(
+                    "Argument '" + key + "' must be a whole number, got: " + val);
         }
         if (parsed.compareTo(BigDecimal.valueOf(min)) < 0) {
             return min;
