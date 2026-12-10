@@ -688,6 +688,24 @@ class VirtualThreadDumpReaderTest {
         assertThat(frameUnknown.methodName()).isEqualTo("main");
         assertThat(frameUnknown.fileName()).isNull();
         assertThat(frameUnknown.lineNumber()).isEqualTo(-1);
+        // JDK 21+ hidden/lambda class frame
+        ThreadStackFrame lambdaFrame =
+                ThreadStackFrame.parse(
+                        "com.example.OrderService$$Lambda/0x0000000801001234.run(Unknown Source)");
+
+        assertThat(lambdaFrame.className())
+                .isEqualTo("com.example.OrderService$$Lambda/0x0000000801001234");
+        assertThat(lambdaFrame.methodName()).isEqualTo("run");
+
+        // Multiple classloader/module prefixes
+        ThreadStackFrame prefixedFrame =
+                ThreadStackFrame.parse(
+                        "my-loader/my.mod@1.0/com.example.Worker.run(Worker.java:12)");
+
+        assertThat(prefixedFrame.className()).isEqualTo("com.example.Worker");
+        assertThat(prefixedFrame.methodName()).isEqualTo("run");
+        assertThat(prefixedFrame.fileName()).isEqualTo("Worker.java");
+        assertThat(prefixedFrame.lineNumber()).isEqualTo(12);
 
         ThreadStackFrame frameNull = ThreadStackFrame.parse(null);
         assertThat(frameNull.className()).isEqualTo("Unknown");
@@ -699,5 +717,12 @@ class VirtualThreadDumpReaderTest {
         ThreadStackFrame frameNoParen = ThreadStackFrame.parse("MalformedStringWithoutParentheses");
         assertThat(frameNoParen.className()).isEqualTo("Unknown");
         assertThat(frameNoParen.methodName()).isEqualTo("MalformedStringWithoutParentheses");
+
+        ThreadStackFrame emptyLoaderFrame =
+                ThreadStackFrame.parse("my-loader//com.example.Worker.run(Worker.java:12)");
+        assertThat(emptyLoaderFrame.className()).isEqualTo("com.example.Worker");
+        assertThat(emptyLoaderFrame.methodName()).isEqualTo("run");
+        assertThat(emptyLoaderFrame.fileName()).isEqualTo("Worker.java");
+        assertThat(emptyLoaderFrame.lineNumber()).isEqualTo(12);
     }
 }

@@ -37,21 +37,31 @@ public record ThreadStackFrame(
         }
         String s = text.trim();
         int openParen = s.indexOf('(');
-        int slashIdx = s.indexOf('/');
-        if (slashIdx >= 0 && (openParen < 0 || slashIdx < openParen)) {
-            s = s.substring(slashIdx + 1);
-            openParen = s.indexOf('(');
-        }
+
         int closeParen = s.lastIndexOf(')');
         if (openParen < 0 || closeParen <= openParen) {
             return new ThreadStackFrame("Unknown", s, null, -1, false);
         }
         String classAndMethod = s.substring(0, openParen);
-        int lastDot = classAndMethod.lastIndexOf('.');
+        String hiddenClassSuffix = "";
+        int hiddenClassSlash = classAndMethod.lastIndexOf("/0x");
+        if (hiddenClassSlash >= 0) {
+            hiddenClassSuffix = classAndMethod.substring(hiddenClassSlash);
+            classAndMethod = classAndMethod.substring(0, hiddenClassSlash);
+        }
+
+        int prefixSlash = classAndMethod.lastIndexOf('/');
+        if (prefixSlash >= 0) {
+            classAndMethod = classAndMethod.substring(prefixSlash + 1);
+        }
+
+        classAndMethod += hiddenClassSuffix;
+
+        int lastDot = classAndMethod.lastIndexOf('.'); // lastDot = 59 .run
         String className = lastDot > 0 ? classAndMethod.substring(0, lastDot) : "Unknown";
-        String methodName =
+        String methodName = // className = "com.example.OrderService$$Lambda/0x0000000801001234"
                 lastDot >= 0 && lastDot < classAndMethod.length() - 1
-                        ? classAndMethod.substring(lastDot + 1)
+                        ? classAndMethod.substring(lastDot + 1) // methodName = "run"
                         : classAndMethod;
 
         String sourceInfo = s.substring(openParen + 1, closeParen).trim();
