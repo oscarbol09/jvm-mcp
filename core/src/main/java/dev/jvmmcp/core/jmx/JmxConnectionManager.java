@@ -12,6 +12,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.management.MBeanServerConnection;
 import javax.management.remote.JMXConnector;
 import javax.management.remote.JMXConnectorFactory;
@@ -96,8 +98,10 @@ public class JmxConnectionManager implements AutoCloseable {
             if (connector != null) {
                 try {
                     connector.close();
-                } catch (IOException closeFailure) {
-                    e.addSuppressed(closeFailure);
+                } catch (IOException | RuntimeException closeFailure) {
+                    if (closeFailure != e) {
+                        e.addSuppressed(closeFailure);
+                    }
                 }
             }
             throw e;
@@ -111,12 +115,29 @@ public class JmxConnectionManager implements AutoCloseable {
     static JMXConnector connectWithTimeout(
             JMXServiceURL url, Duration timeout, ConnectorFactory factory) throws IOException {
         ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        AtomicBoolean abandoned = new AtomicBoolean();
+        AtomicReference<JMXConnector> pendingConnector = new AtomicReference<>();
         try {
-            Future<JMXConnector> future = executor.submit(() -> factory.connect(url));
+            Future<JMXConnector> future =
+                    executor.submit(
+                            () -> {
+                                JMXConnector connected = factory.connect(url);
+                                pendingConnector.set(connected);
+                                // Publish before checking abandonment so cancellation cannot miss a
+                                // late result.
+                                if (abandoned.get()) {
+                                    closeAbandonedConnector(pendingConnector.getAndSet(null));
+                                }
+                                return connected;
+                            });
             try {
-                return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+                JMXConnector connected = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+                pendingConnector.getAndSet(null); // Ownership passes to the caller.
+                return connected;
             } catch (TimeoutException e) {
+                abandoned.set(true);
                 future.cancel(true);
+                closeAbandonedConnector(pendingConnector.getAndSet(null));
                 throw new IOException(
                         "Timed out after "
                                 + timeout.toMillis()
@@ -124,7 +145,9 @@ public class JmxConnectionManager implements AutoCloseable {
                                 + url,
                         e);
             } catch (InterruptedException e) {
+                abandoned.set(true);
                 future.cancel(true);
+                closeAbandonedConnector(pendingConnector.getAndSet(null));
                 Thread.currentThread().interrupt();
                 throw new IOException("Interrupted while connecting to JMX service " + url, e);
             } catch (ExecutionException e) {
@@ -139,6 +162,16 @@ public class JmxConnectionManager implements AutoCloseable {
             }
         } finally {
             executor.shutdownNow();
+        }
+    }
+
+    private static void closeAbandonedConnector(JMXConnector connector) {
+        if (connector != null) {
+            try {
+                connector.close();
+            } catch (IOException | RuntimeException e) {
+                LOGGER.log(Logger.Level.DEBUG, "Could not close an abandoned JMX connector", e);
+            }
         }
     }
 
@@ -186,22 +219,27 @@ public class JmxConnectionManager implements AutoCloseable {
 
     @Override
     public void close() {
-        if (connector != null) {
-            try {
-                connector.close();
-            } catch (IOException e) {
-                LOGGER.log(
-                        Logger.Level.DEBUG, "Could not close the JMX connector for PID " + pid, e);
+        try {
+            if (connector != null) {
+                try {
+                    connector.close();
+                } catch (IOException e) {
+                    LOGGER.log(
+                            Logger.Level.DEBUG,
+                            "Could not close the JMX connector for PID " + pid,
+                            e);
+                }
             }
-        }
-        if (virtualMachine != null) {
-            try {
-                virtualMachine.detach();
-            } catch (IOException e) {
-                LOGGER.log(
-                        Logger.Level.DEBUG,
-                        "Could not detach the virtual machine for PID " + pid,
-                        e);
+        } finally {
+            if (virtualMachine != null) {
+                try {
+                    virtualMachine.detach();
+                } catch (IOException e) {
+                    LOGGER.log(
+                            Logger.Level.DEBUG,
+                            "Could not detach the virtual machine for PID " + pid,
+                            e);
+                }
             }
         }
     }

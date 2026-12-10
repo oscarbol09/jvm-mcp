@@ -11,7 +11,9 @@ import java.lang.management.ManagementFactory;
 import java.lang.reflect.Constructor;
 import java.time.Duration;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import javax.management.MBeanServer;
 import javax.management.MBeanServerConnection;
 import javax.management.remote.JMXConnector;
@@ -21,6 +23,8 @@ import javax.management.remote.JMXServiceURL;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -194,6 +198,161 @@ class JmxConnectionManagerTest {
                         url, Duration.ofSeconds(1), ignored -> connector);
 
         assertThat(result).isSameAs(connector);
+        verify(connector, never()).close();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "false, none",
+        "true, none",
+        "false, checked",
+        "true, checked",
+        "false, unchecked",
+        "true, unchecked"
+    })
+    void shouldCloseLateConnectorAfterAbandonment(boolean interruptCaller, String closeFailure)
+            throws Exception {
+        JMXConnector connector = mock(JMXConnector.class);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch closed = new CountDownLatch(1);
+        CountDownLatch workerFinished = new CountDownLatch(1);
+        doAnswer(
+                        invocation -> {
+                            closed.countDown();
+                            if (closeFailure.equals("checked")) {
+                                throw new IOException("close");
+                            }
+                            if (closeFailure.equals("unchecked")) {
+                                throw new IllegalStateException("close");
+                            }
+                            return null;
+                        })
+                .when(connector)
+                .close();
+        CompletableFuture<Throwable> failure = new CompletableFuture<>();
+        CompletableFuture<Boolean> interrupted = new CompletableFuture<>();
+        Thread caller =
+                Thread.ofVirtual()
+                        .start(
+                                () -> {
+                                    try {
+                                        JmxConnectionManager.connectWithTimeout(
+                                                new JMXServiceURL("service:jmx:rmi://127.0.0.1"),
+                                                interruptCaller
+                                                        ? Duration.ofSeconds(10)
+                                                        : Duration.ofMillis(200),
+                                                ignored -> {
+                                                    started.countDown();
+                                                    try {
+                                                        // Simulate an RMI handshake that ignores
+                                                        // cancellation.
+                                                        while (true) {
+                                                            try {
+                                                                release.await();
+                                                                break;
+                                                            } catch (
+                                                                    InterruptedException
+                                                                            ignoredInterrupt) {
+                                                            }
+                                                        }
+                                                        return connector;
+                                                    } finally {
+                                                        workerFinished.countDown();
+                                                    }
+                                                });
+                                        failure.complete(null);
+                                    } catch (Throwable e) {
+                                        failure.complete(e);
+                                    } finally {
+                                        interrupted.complete(
+                                                Thread.currentThread().isInterrupted());
+                                    }
+                                });
+        try {
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            if (interruptCaller) {
+                caller.interrupt();
+            }
+            assertThat(failure.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining(interruptCaller ? "Interrupted" : "Timed out");
+            assertThat(interrupted.get(5, TimeUnit.SECONDS)).isEqualTo(interruptCaller);
+            verify(connector, never()).close();
+            release.countDown();
+            assertThat(closed.await(5, TimeUnit.SECONDS)).isTrue();
+            verify(connector).close();
+        } finally {
+            release.countDown();
+            caller.interrupt();
+            caller.join(5000);
+            assertThat(workerFinished.await(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void shouldPreserveFactoryFailures() throws Exception {
+        JMXServiceURL url = new JMXServiceURL("service:jmx:rmi://127.0.0.1");
+        for (Exception failure :
+                new Exception[] {
+                    new IOException("connect"), new IllegalStateException("connect")
+                }) {
+            assertThat(
+                            catchThrowable(
+                                    () ->
+                                            JmxConnectionManager.connectWithTimeout(
+                                                    url,
+                                                    Duration.ofSeconds(1),
+                                                    ignored -> {
+                                                        if (failure instanceof IOException io) {
+                                                            throw io;
+                                                        }
+                                                        throw (RuntimeException) failure;
+                                                    })))
+                    .isSameAs(failure);
+        }
+    }
+
+    @Test
+    void shouldPreserveInitializationFailureWhenCloseThrowsUnchecked() throws Exception {
+        Properties props = new Properties();
+        props.setProperty(
+                "com.sun.management.jmxremote.localConnectorAddress",
+                "service:jmx:rmi://127.0.0.1");
+        when(virtualMachine.getAgentProperties()).thenReturn(props);
+        JMXConnector connector = mock(JMXConnector.class);
+        IOException failure = new IOException("initialization");
+        RuntimeException closeFailure = new IllegalStateException("close");
+        when(connector.getMBeanServerConnection()).thenThrow(failure);
+        doThrow(closeFailure).when(connector).close();
+        Throwable thrown =
+                catchThrowable(
+                        () ->
+                                JmxConnectionManager.connect(
+                                        virtualMachine, -1, ignored -> connector));
+        assertThat(thrown).isSameAs(failure);
+        assertThat(thrown.getSuppressed()).containsExactly(closeFailure);
+        verify(connector).close();
+    }
+
+    @Test
+    void shouldDetachWhenConnectorCloseThrowsUnchecked() throws Exception {
+        Constructor<JmxConnectionManager> ctor =
+                JmxConnectionManager.class.getDeclaredConstructor(
+                        long.class,
+                        VirtualMachine.class,
+                        JMXConnector.class,
+                        MBeanServerConnection.class);
+        ctor.setAccessible(true);
+        JMXConnector connector = mock(JMXConnector.class);
+        RuntimeException failure = new IllegalStateException("close");
+        doThrow(failure).when(connector).close();
+        doThrow(new IOException("detach")).when(virtualMachine).detach();
+        JmxConnectionManager manager =
+                ctor.newInstance(-1L, virtualMachine, connector, mock(MBeanServerConnection.class));
+        assertThat(catchThrowable(manager::close)).isSameAs(failure);
+        verify(connector).close();
+        verify(virtualMachine).detach();
     }
 
     @Test
@@ -271,5 +430,7 @@ class JmxConnectionManagerTest {
                 ctor.newInstance(
                         123L, virtualMachine, mockConnector, mock(MBeanServerConnection.class));
         manager.close();
+        verify(mockConnector).close();
+        verify(virtualMachine).detach();
     }
 }
