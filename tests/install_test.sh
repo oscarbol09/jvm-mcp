@@ -153,5 +153,58 @@ mock_tar_entry='safe-entry'
 mock_tar_exit=2
 expect_failure 'Could not list archive entries' --install-dir "$sandbox/install" --bin-dir "$sandbox/bin"
 [ -f "$sandbox/install/existing" ]
+mock_tar_entry=""
+mock_tar_exit=0
+
+# Reject unsafe installation directories before touching any files (install and uninstall)
+printf 'home-sentinel\n' > "$sandbox/home/keep-home"
+for unsafe_dir in "$sandbox/home" "$sandbox" "/" "." ".." "/tmp" "/usr/local"; do
+    expect_failure 'Unsafe installation directory' --install-dir "$unsafe_dir" --bin-dir "$sandbox/bin"
+    expect_failure 'Unsafe installation directory' --uninstall --install-dir "$unsafe_dir" --bin-dir "$sandbox/bin"
+    if ! env HOME="$sandbox/home" TMPDIR="$sandbox/tmp" PATH="$sandbox/mock:$sandbox/bin:$PATH" \
+        bash "$repo_dir/uninstall.sh" --install-dir "$unsafe_dir" --bin-dir "$sandbox/bin" > "$sandbox/output" 2>&1; then
+        grep -Fq 'Unsafe installation directory' "$sandbox/output" || {
+            cat "$sandbox/output" >&2
+            echo "Missing unsafe directory error from uninstall.sh for $unsafe_dir" >&2
+            exit 1
+        }
+    else
+        echo "Expected uninstall.sh failure for unsafe dir: $unsafe_dir" >&2
+        exit 1
+    fi
+done
+[ -f "$sandbox/home/keep-home" ]
+
+# Missing executable inside archive must fail during staging without deleting existing install
+mock_tar_entry=""
+mock_tar_exit=0
+mkdir -p "$sandbox/bad-package"
+printf 'not-an-exe\n' > "$sandbox/bad-package/README.txt"
+"$real_tar" -czf "$sandbox/bad-asset.tar.gz" -C "$sandbox/bad-package" .
+if command -v sha256sum >/dev/null 2>&1; then
+    bad_hash="$(sha256sum "$sandbox/bad-asset.tar.gz" | awk '{print $1}')"
+else
+    bad_hash="$(shasum -a 256 "$sandbox/bad-asset.tar.gz" | awk '{print $1}')"
+fi
+if env HOME="$sandbox/home" TMPDIR="$sandbox/tmp" PATH="$sandbox/mock:$sandbox/bin:$PATH" \
+    FIXTURE_ARCHIVE="$sandbox/bad-asset.tar.gz" FIXTURE_CHECKSUMS="$sandbox/checksums.txt" \
+    FIXTURE_HASH="$bad_hash" CHECKSUM_MODE=individual RELEASE_ASSET="$asset" \
+    MOCK_TAR_ENTRY="" MOCK_TAR_EXIT=0 REAL_TAR="$real_tar" \
+    bash "$repo_dir/install.sh" --install-dir "$sandbox/install" --bin-dir "$sandbox/bin" > "$sandbox/output" 2>&1; then
+    echo "Expected installer failure when executable is missing from archive" >&2
+    exit 1
+fi
+grep -Fq 'Executable not found in unpacked files' "$sandbox/output"
+[ -f "$sandbox/install/existing" ]
+
+# Safe uninstall via uninstall.sh removes the target directory and symlink
+if ! env HOME="$sandbox/home" TMPDIR="$sandbox/tmp" PATH="$sandbox/mock:$sandbox/bin:$PATH" \
+    bash "$repo_dir/uninstall.sh" --install-dir "$sandbox/install" --bin-dir "$sandbox/bin" > "$sandbox/output" 2>&1; then
+    cat "$sandbox/output" >&2
+    echo "Expected safe uninstall.sh run to succeed" >&2
+    exit 1
+fi
+[ ! -e "$sandbox/install" ]
+[ ! -e "$sandbox/bin/jvm-mcp" ]
 
 echo 'Installer regression tests passed.'

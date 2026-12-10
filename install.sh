@@ -63,6 +63,187 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Validate installation directory before any destructive or filesystem operations
+normalize_path() {
+    local path="${1:-}"
+    if command -v cygpath >/dev/null 2>&1; then
+        case "$(uname -s 2>/dev/null || true)" in
+            MINGW*|MSYS*|CYGWIN*)
+                case "${path}" in
+                    [A-Za-z]:*|\\*)
+                        path="$(cygpath -u "${path}")"
+                        ;;
+                esac
+                ;;
+        esac
+    fi
+
+    while [[ "${path}" == */ && "${path}" != "/" ]]; do
+        path="${path%/}"
+    done
+
+    if [ -z "${path}" ]; then
+        return 1
+    fi
+
+    if [[ "${path}" != /* ]]; then
+        path="${PWD%/}/${path}"
+    fi
+
+    local IFS='/'
+    local -a parts=()
+    local -a stack=()
+    local part
+    read -ra parts <<< "${path}"
+    for part in "${parts[@]}"; do
+        case "${part}" in
+            ""|".")
+                continue
+                ;;
+            "..")
+                if [ "${#stack[@]}" -gt 1 ]; then
+                    stack=("${stack[@]:0:$((${#stack[@]} - 1))}")
+                elif [ "${#stack[@]}" -eq 1 ]; then
+                    stack=()
+                fi
+                ;;
+            *)
+                stack+=("${part}")
+                ;;
+        esac
+    done
+
+    if [ "${#stack[@]}" -eq 0 ]; then
+        printf '/\n'
+        return 0
+    fi
+
+    local normalized=""
+    for part in "${stack[@]}"; do
+        normalized="${normalized}/${part}"
+    done
+    printf '%s\n' "${normalized}"
+}
+
+resolve_existing_path() {
+    local target="$1"
+    if [ -d "${target}" ]; then
+        (cd -P -- "${target}" >/dev/null 2>&1 && pwd -P)
+        return 0
+    fi
+    return 1
+}
+
+is_same_or_ancestor() {
+    local candidate="$1"
+    local protected="$2"
+    if [ -z "${candidate}" ] || [ -z "${protected}" ]; then
+        return 1
+    fi
+    if [ "${candidate}" = "/" ] || [ "${candidate}" = "${protected}" ]; then
+        return 0
+    fi
+    case "${protected}" in
+        "${candidate}/"*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+validate_install_dir() {
+    local raw_dir="${1:-}"
+    local trimmed_whitespace="${raw_dir//[[:space:]]/}"
+    if [ -z "${trimmed_whitespace}" ]; then
+        echo "Error: Unsafe installation directory: path cannot be empty." >&2
+        exit 1
+    fi
+
+    local trimmed_slashes="${raw_dir}"
+    while [[ "${trimmed_slashes}" == */ && "${trimmed_slashes}" != "/" ]]; do
+        trimmed_slashes="${trimmed_slashes%/}"
+    done
+    while [[ "${trimmed_slashes}" == *\\ && "${trimmed_slashes}" != "\\" ]]; do
+        trimmed_slashes="${trimmed_slashes%\\}"
+    done
+
+    case "${trimmed_slashes}" in
+        .|..)
+            echo "Error: Unsafe installation directory '${raw_dir}'." >&2
+            exit 1
+            ;;
+        [A-Za-z]:|\\\\*\\*)
+            if [[ "${trimmed_slashes}" =~ ^[A-Za-z]:$ ]] || [[ "${trimmed_slashes}" =~ ^\\\\[^\\]+\\[^\\]+$ ]]; then
+                echo "Error: Unsafe installation directory '${raw_dir}': filesystem root is prohibited." >&2
+                exit 1
+            fi
+            ;;
+    esac
+
+    local normalized
+    if ! normalized="$(normalize_path "${raw_dir}")"; then
+        echo "Error: Unsafe installation directory '${raw_dir}'." >&2
+        exit 1
+    fi
+
+    local resolved
+    if ! resolved="$(resolve_existing_path "${normalized}")"; then
+        resolved="${normalized}"
+    fi
+
+    local -a blocked_exact=(
+        "/"
+        "/home"
+        "/Users"
+        "/usr"
+        "/usr/local"
+        "/bin"
+        "/sbin"
+        "/etc"
+        "/var"
+        "/opt"
+        "/tmp"
+        "/root"
+        "/Applications"
+        "/System"
+        "/Library"
+    )
+
+    local candidate blocked blocked_resolved
+    for candidate in "${normalized}" "${resolved}"; do
+        if [ "${candidate}" = "/" ]; then
+            echo "Error: Unsafe installation directory '${raw_dir}': filesystem root is prohibited." >&2
+            exit 1
+        fi
+        for blocked in "${blocked_exact[@]}"; do
+            if [ "${candidate}" = "${blocked}" ]; then
+                echo "Error: Unsafe installation directory '${raw_dir}': system directory '${blocked}' is prohibited." >&2
+                exit 1
+            fi
+            if blocked_resolved="$(resolve_existing_path "${blocked}")" && [ "${candidate}" = "${blocked_resolved}" ]; then
+                echo "Error: Unsafe installation directory '${raw_dir}': system directory '${blocked}' is prohibited." >&2
+                exit 1
+            fi
+        done
+    done
+
+    if [ -n "${HOME:-}" ]; then
+        local norm_home resolved_home
+        if norm_home="$(normalize_path "${HOME}")"; then
+            if ! resolved_home="$(resolve_existing_path "${norm_home}")"; then
+                resolved_home="${norm_home}"
+            fi
+            if is_same_or_ancestor "${normalized}" "${norm_home}" ||
+                is_same_or_ancestor "${resolved}" "${resolved_home}"; then
+                echo "Error: Unsafe installation directory '${raw_dir}': cannot target HOME or its ancestor directories." >&2
+                exit 1
+            fi
+        fi
+    fi
+}
+
+validate_install_dir "${INSTALL_DIR}"
+
 # Handle Uninstallation
 if [ "$UNINSTALL" = true ]; then
     echo "Uninstalling JVM-MCP..."
@@ -123,7 +304,20 @@ fi
 
 # 3. Setup temporary workspace with trap cleanup
 TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t 'jvm-mcp')"
+BACKUP_DIR=""
+restore_backup() {
+    if [ -n "${BACKUP_DIR:-}" ] && [ -e "${BACKUP_DIR}" ]; then
+        echo "Installation failed. Restoring previous installation..." >&2
+        rm -rf "${INSTALL_DIR}" || true
+        mv "${BACKUP_DIR}" "${INSTALL_DIR}" || true
+        BACKUP_DIR=""
+    fi
+}
 cleanup() {
+    local exit_code=$?
+    if [ "${exit_code}" -ne 0 ]; then
+        restore_backup
+    fi
     rm -rf "${TMP_DIR}"
 }
 trap cleanup EXIT INT TERM
@@ -201,28 +395,37 @@ while IFS= read -r entry; do
     esac
 done < "${TMP_DIR}/archive-entries.txt"
 
-echo "Extracting JVM-MCP to ${INSTALL_DIR}..."
-mkdir -p "${INSTALL_DIR}"
-# Clean existing contents safely for idempotent upgrade
-rm -rf "${INSTALL_DIR:?}"/*
-tar -xzf "${TMP_DIR}/${RELEASE_ASSET}" -C "${INSTALL_DIR}"
+echo "Extracting JVM-MCP to staging directory..."
+STAGE_DIR="${TMP_DIR}/staged"
+mkdir -p "${STAGE_DIR}"
+tar -xzf "${TMP_DIR}/${RELEASE_ASSET}" -C "${STAGE_DIR}"
 
-if [ -f "${INSTALL_DIR}/${EXECUTABLE_NAME}" ]; then
-    chmod +x "${INSTALL_DIR}/${EXECUTABLE_NAME}"
+STAGED_EXE=""
+if [ -f "${STAGE_DIR}/${EXECUTABLE_NAME}" ]; then
+    chmod +x "${STAGE_DIR}/${EXECUTABLE_NAME}"
+    STAGED_EXE="${EXECUTABLE_NAME}"
+elif [ -f "${STAGE_DIR}/jvm-mcp-${OS_NAME}-${ARCH_NAME}" ]; then
+    chmod +x "${STAGE_DIR}/jvm-mcp-${OS_NAME}-${ARCH_NAME}"
+    STAGED_EXE="jvm-mcp-${OS_NAME}-${ARCH_NAME}"
+else
+    echo "Error: Executable not found in unpacked files at ${STAGE_DIR}" >&2
+    exit 1
 fi
+
+echo "Deploying JVM-MCP to ${INSTALL_DIR}..."
+INSTALL_PARENT="$(dirname "${INSTALL_DIR}")"
+mkdir -p "${INSTALL_PARENT}"
+if [ -e "${INSTALL_DIR}" ]; then
+    BACKUP_DIR="${TMP_DIR}/backup"
+    mv "${INSTALL_DIR}" "${BACKUP_DIR}"
+fi
+mv "${STAGE_DIR}" "${INSTALL_DIR}"
 
 # 7. Create Symlink in BIN_DIR
 echo "Creating symlink in ${BIN_DIR}..."
 mkdir -p "${BIN_DIR}"
-if [ -f "${INSTALL_DIR}/${EXECUTABLE_NAME}" ]; then
-    ln -sf "${INSTALL_DIR}/${EXECUTABLE_NAME}" "${BIN_DIR}/${EXECUTABLE_NAME}"
-elif [ -f "${INSTALL_DIR}/jvm-mcp-${OS_NAME}-${ARCH_NAME}" ]; then
-    chmod +x "${INSTALL_DIR}/jvm-mcp-${OS_NAME}-${ARCH_NAME}"
-    ln -sf "${INSTALL_DIR}/jvm-mcp-${OS_NAME}-${ARCH_NAME}" "${BIN_DIR}/${EXECUTABLE_NAME}"
-else
-    echo "Error: Executable not found in unpacked files at ${INSTALL_DIR}" >&2
-    exit 1
-fi
+ln -sf "${INSTALL_DIR}/${STAGED_EXE}" "${BIN_DIR}/${EXECUTABLE_NAME}"
+BACKUP_DIR=""
 
 # 8. Update PATH in shell configuration if necessary (idempotent with markers)
 if [[ ":$PATH:" != *":${BIN_DIR}:"* ]]; then
