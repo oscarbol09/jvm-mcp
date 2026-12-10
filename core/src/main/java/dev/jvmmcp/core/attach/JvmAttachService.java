@@ -9,11 +9,20 @@ import java.io.IOException;
 import java.lang.System.Logger;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -21,6 +30,8 @@ import java.util.regex.Pattern;
 
 /** Core service managing JVM discovery and connection lifecycle using the JDK Attach API. */
 public class JvmAttachService {
+
+    static final Duration DEFAULT_ATTACH_TIMEOUT = Duration.ofSeconds(5);
 
     private static final Logger LOGGER = System.getLogger(JvmAttachService.class.getName());
     private static final Pattern JAVA_HOME_VERSION =
@@ -43,8 +54,15 @@ public class JvmAttachService {
             Pattern.compile(
                     "(?i)^(?:(?:adoptopenjdk|adoptium|temurin|corretto|zulu|liberica|graalvm|openjdk|oracle|semeru|microsoft|dragonwell|sapmachine|hotspot|jdk|jre|java)[-_]?)?(?<version>\\d+(?:[._]\\d+)*)");
 
+    @FunctionalInterface
+    interface AttachFunction {
+        VirtualMachine attach(String pid) throws AttachNotSupportedException, IOException;
+    }
+
     private final Function<Long, Optional<ProcessHandle>> processLookup;
     private final Supplier<ProcessHandle> currentProcessSupplier;
+    private final AttachFunction attachFunction;
+    private final Duration attachTimeout;
 
     public JvmAttachService() {
         this(ProcessHandle::of, ProcessHandle::current);
@@ -53,11 +71,25 @@ public class JvmAttachService {
     JvmAttachService(
             Function<Long, Optional<ProcessHandle>> processLookup,
             Supplier<ProcessHandle> currentProcessSupplier) {
+        this(processLookup, currentProcessSupplier, VirtualMachine::attach, DEFAULT_ATTACH_TIMEOUT);
+    }
+
+    JvmAttachService(
+            Function<Long, Optional<ProcessHandle>> processLookup,
+            Supplier<ProcessHandle> currentProcessSupplier,
+            AttachFunction attachFunction,
+            Duration attachTimeout) {
         this.processLookup =
                 Objects.requireNonNull(processLookup, "processLookup must not be null");
         this.currentProcessSupplier =
                 Objects.requireNonNull(
                         currentProcessSupplier, "currentProcessSupplier must not be null");
+        this.attachFunction =
+                Objects.requireNonNull(attachFunction, "attachFunction must not be null");
+        if (attachTimeout == null || attachTimeout.isNegative() || attachTimeout.isZero()) {
+            throw new IllegalArgumentException("attachTimeout must be positive");
+        }
+        this.attachTimeout = attachTimeout;
     }
 
     public List<JvmProcess> listJvms() {
@@ -200,11 +232,76 @@ public class JvmAttachService {
             }
         }
 
+        return attachWithTimeout(pid);
+    }
+
+    private AttachResult attachWithTimeout(String pid) {
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        AtomicBoolean abandoned = new AtomicBoolean();
+        AtomicReference<VirtualMachine> pendingVm = new AtomicReference<>();
         try {
-            VirtualMachine vm = VirtualMachine.attach(pid);
-            return AttachResult.success(pid, vm);
-        } catch (Exception e) {
-            return mapAttachException(pid, e);
+            Future<VirtualMachine> future =
+                    executor.submit(
+                            () -> {
+                                VirtualMachine vm = attachFunction.attach(pid);
+                                pendingVm.set(vm);
+                                // Publish before checking abandonment so cancellation cannot miss a
+                                // late result.
+                                if (abandoned.get()) {
+                                    detachAbandonedVm(pendingVm.getAndSet(null), pid);
+                                }
+                                return vm;
+                            });
+            try {
+                VirtualMachine vm = future.get(attachTimeout.toNanos(), TimeUnit.NANOSECONDS);
+                pendingVm.getAndSet(null); // Ownership passes to the caller.
+                return AttachResult.success(pid, vm);
+            } catch (TimeoutException e) {
+                abandoned.set(true);
+                future.cancel(true);
+                detachAbandonedVm(pendingVm.getAndSet(null), pid);
+                return AttachResult.error(
+                        pid,
+                        "Timed out after "
+                                + attachTimeout.toMillis()
+                                + "ms attaching to PID "
+                                + pid);
+            } catch (InterruptedException e) {
+                abandoned.set(true);
+                future.cancel(true);
+                detachAbandonedVm(pendingVm.getAndSet(null), pid);
+                Thread.currentThread().interrupt();
+                return AttachResult.error(pid, "Interrupted while attaching to PID " + pid);
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause();
+                if (cause instanceof Exception exception) {
+                    return mapAttachException(pid, exception);
+                }
+                if (cause instanceof Error error) {
+                    throw error;
+                }
+                return AttachResult.error(
+                        pid,
+                        "Unexpected error attaching to PID "
+                                + pid
+                                + ": "
+                                + (cause != null ? cause.getMessage() : ""));
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private static void detachAbandonedVm(VirtualMachine vm, String pid) {
+        if (vm != null) {
+            try {
+                vm.detach();
+            } catch (IOException | RuntimeException e) {
+                LOGGER.log(
+                        Logger.Level.DEBUG,
+                        "Could not detach an abandoned VirtualMachine for PID " + pid,
+                        e);
+            }
         }
     }
 

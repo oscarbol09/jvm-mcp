@@ -2,11 +2,14 @@ package dev.jvmmcp.server.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -229,7 +232,9 @@ class ToolRegistryTest {
                                                         "type",
                                                         "text",
                                                         "text",
-                                                        "Found connection jdbc:postgresql://postgres:myPass123@localhost/db with token=xyz789"))));
+                                                        "Found connection"
+                                                                + " jdbc:postgresql://postgres:myPass123@localhost/db"
+                                                                + " with token=xyz789"))));
         registry.register(handler);
 
         Map<String, Object> result = registry.execute("secret_tool", Map.of());
@@ -564,7 +569,8 @@ class ToolRegistryTest {
                                                                                     "jdbc:postgresql://user:pass123@localhost:5432/db",
                                                                             "headers",
                                                                                     List.of(
-                                                                                            "Bearer secretTokenXYZ",
+                                                                                            "Bearer"
+                                                                                                    + " secretTokenXYZ",
                                                                                             "normal-header")))),
                                             "extraInfo", Map.of("api_key", "sk-1234567890abcdef"),
                                             "nestedSet",
@@ -662,6 +668,135 @@ class ToolRegistryTest {
                     registry.execute("get_heap_histogram", Map.of("pid", 123, "liveOnly", false));
             assertThat(validResult.get("isError")).isNull();
             assertThat(calls.get()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    @DisplayName(
+            "recovers concurrency permit after abandonedPermitGrace when a hung worker ignores"
+                    + " interrupt")
+    void testRecoverAbandonedPermitAfterGraceWhenWorkerIgnoresInterrupt() throws Exception {
+        ToolRegistry registry = new ToolRegistry(Duration.ofMillis(80), 1, Duration.ofMillis(150));
+        CountDownLatch wedgedStarted = new CountDownLatch(1);
+        CountDownLatch releaseWedged = new CountDownLatch(1);
+        CountDownLatch wedgedFinished = new CountDownLatch(1);
+        CountDownLatch fastBlockedStarted = new CountDownLatch(1);
+        CountDownLatch releaseFastBlocked = new CountDownLatch(1);
+
+        registry.register(
+                new StubToolHandler(
+                        List.of("wedged_tool", "fast_tool", "blocking_tool"),
+                        List.of(
+                                Map.of("name", "wedged_tool"),
+                                Map.of("name", "fast_tool"),
+                                Map.of("name", "blocking_tool")),
+                        (name, args) -> {
+                            if ("wedged_tool".equals(name)) {
+                                wedgedStarted.countDown();
+                                while (true) {
+                                    try {
+                                        releaseWedged.await();
+                                        break;
+                                    } catch (InterruptedException ignored) {
+                                        // Simulate a worker ignoring interruption.
+                                    }
+                                }
+                                wedgedFinished.countDown();
+                                return Map.of(
+                                        "content",
+                                        List.of(Map.of("type", "text", "text", "wedged-done")));
+                            }
+                            if ("blocking_tool".equals(name)) {
+                                fastBlockedStarted.countDown();
+                                releaseFastBlocked.await();
+                                return Map.of(
+                                        "content",
+                                        List.of(Map.of("type", "text", "text", "blocking-done")));
+                            }
+                            return Map.of("content", List.of(Map.of("type", "text", "text", "ok")));
+                        }));
+
+        try {
+            Map<String, Object> timedOut = registry.execute("wedged_tool", Map.of());
+            assertThat(wedgedStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(timedOut).containsEntry("isError", true);
+            assertThat(timedOut.get("content").toString()).contains("Tool execution timed out");
+
+            // Immediately after timeout, before grace expires, permit is still held.
+            Map<String, Object> rejectedDuringGrace = registry.execute("fast_tool", Map.of());
+            assertThat(rejectedDuringGrace).containsEntry("isError", true);
+            assertThat(rejectedDuringGrace.get("content").toString()).contains("concurrency limit");
+
+            // After abandonedPermitGrace elapses, the permit is recovered.
+            await().atMost(Duration.ofSeconds(3))
+                    .untilAsserted(
+                            () -> {
+                                Map<String, Object> recovered =
+                                        registry.execute("fast_tool", Map.of());
+                                assertThat(recovered.get("isError")).isNull();
+                            });
+
+            // Release the wedged worker and verify its finally block does NOT double-release.
+            releaseWedged.countDown();
+            assertThat(wedgedFinished.await(2, TimeUnit.SECONDS)).isTrue();
+
+            Thread holder = new Thread(() -> registry.execute("blocking_tool", Map.of()));
+            holder.start();
+            assertThat(fastBlockedStarted.await(2, TimeUnit.SECONDS)).isTrue();
+
+            Map<String, Object> secondRejected = registry.execute("fast_tool", Map.of());
+            assertThat(secondRejected).containsEntry("isError", true);
+            assertThat(secondRejected.get("content").toString()).contains("concurrency limit");
+
+            releaseFastBlocked.countDown();
+            holder.join(2000);
+        } finally {
+            releaseWedged.countDown();
+            releaseFastBlocked.countDown();
+            registry.close();
+        }
+    }
+
+    @Test
+    @DisplayName("close shuts down abandonment watcher executor promptly")
+    void testCloseShutsDownAbandonmentWatcherCleanly() throws Exception {
+        ToolRegistry registry = new ToolRegistry(Duration.ofMillis(80), 1, Duration.ofSeconds(30));
+        CountDownLatch release = new CountDownLatch(1);
+        registry.register(
+                new StubToolHandler(
+                        List.of("wedged_tool"),
+                        List.of(Map.of("name", "wedged_tool")),
+                        (name, args) -> {
+                            while (true) {
+                                try {
+                                    release.await();
+                                    break;
+                                } catch (InterruptedException ignored) {
+                                    // Simulate hung worker.
+                                }
+                            }
+                            return Map.of();
+                        }));
+
+        try {
+            Map<String, Object> timedOut = registry.execute("wedged_tool", Map.of());
+            assertThat(timedOut).containsEntry("isError", true);
+
+            java.lang.reflect.Field field =
+                    ToolRegistry.class.getDeclaredField("abandonmentWatcherExecutor");
+            field.setAccessible(true);
+            ExecutorService watcherExecutor = (ExecutorService) field.get(registry);
+            assertThat(watcherExecutor.isShutdown()).isFalse();
+
+            long startNanos = System.nanoTime();
+            registry.close();
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+
+            assertThat(watcherExecutor.isShutdown()).isTrue();
+            assertThat(elapsedMs).isLessThan(5000L);
+        } finally {
+            release.countDown();
+            registry.close();
         }
     }
 

@@ -1,6 +1,7 @@
 package dev.jvmmcp.server.tool;
 
 import dev.jvmmcp.core.util.SensitiveDataRedactor;
+import java.lang.System.Logger;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -13,16 +14,20 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class ToolRegistry implements AutoCloseable {
 
+    private static final Logger LOGGER = System.getLogger(ToolRegistry.class.getName());
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(15);
     private static final int DEFAULT_MAX_CONCURRENT_EXECUTIONS = 8;
+    private static final Duration DEFAULT_ABANDONED_PERMIT_GRACE = Duration.ofSeconds(15);
 
     private final List<ToolHandler> registeredHandlers = new ArrayList<>();
     private final Map<String, ToolHandler> handlerMap = new LinkedHashMap<>();
     private final Map<String, Map<String, Object>> definitionMap = new LinkedHashMap<>();
     private final Duration toolTimeout;
     private final int maxConcurrentExecutions;
+    private final Duration abandonedPermitGrace;
     private final Semaphore executionSlots;
     private final ExecutorService executorService;
+    private final ExecutorService abandonmentWatcherExecutor;
 
     public ToolRegistry() {
         this(DEFAULT_TIMEOUT);
@@ -33,13 +38,26 @@ public class ToolRegistry implements AutoCloseable {
     }
 
     ToolRegistry(Duration toolTimeout, int maxConcurrentExecutions) {
+        this(toolTimeout, maxConcurrentExecutions, DEFAULT_ABANDONED_PERMIT_GRACE);
+    }
+
+    ToolRegistry(Duration toolTimeout, int maxConcurrentExecutions, Duration abandonedPermitGrace) {
         if (maxConcurrentExecutions <= 0) {
             throw new IllegalArgumentException("maxConcurrentExecutions must be positive");
         }
+        if (abandonedPermitGrace != null
+                && (abandonedPermitGrace.isNegative() || abandonedPermitGrace.isZero())) {
+            throw new IllegalArgumentException("abandonedPermitGrace must be positive");
+        }
         this.toolTimeout = toolTimeout != null ? toolTimeout : DEFAULT_TIMEOUT;
         this.maxConcurrentExecutions = maxConcurrentExecutions;
+        this.abandonedPermitGrace =
+                abandonedPermitGrace != null
+                        ? abandonedPermitGrace
+                        : DEFAULT_ABANDONED_PERMIT_GRACE;
         this.executionSlots = new Semaphore(maxConcurrentExecutions);
         this.executorService = Executors.newVirtualThreadPerTaskExecutor();
+        this.abandonmentWatcherExecutor = Executors.newVirtualThreadPerTaskExecutor();
     }
 
     /** Configured execution timeout, also used to bound transport shutdown. */
@@ -126,6 +144,7 @@ public class ToolRegistry implements AutoCloseable {
                     }
                 };
         AtomicReference<WorkerState> workerState = new AtomicReference<>(WorkerState.PENDING);
+        CountDownLatch workerDone = new CountDownLatch(1);
 
         Future<Map<String, Object>> future;
         try {
@@ -134,20 +153,24 @@ public class ToolRegistry implements AutoCloseable {
                             () -> {
                                 if (!workerState.compareAndSet(
                                         WorkerState.PENDING, WorkerState.RUNNING)) {
+                                    workerDone.countDown();
                                     return Map.of();
                                 }
                                 try {
                                     return handler.execute(toolName, arguments);
                                 } finally {
                                     releasePermit.run();
+                                    workerDone.countDown();
                                 }
                             });
         } catch (RejectedExecutionException e) {
             workerState.compareAndSet(WorkerState.PENDING, WorkerState.CANCELLED);
             releasePermit.run();
+            workerDone.countDown();
             return errorResult("Tool registry is closed");
         } catch (RuntimeException e) {
             releasePermit.run();
+            workerDone.countDown();
             throw e;
         }
 
@@ -156,7 +179,7 @@ public class ToolRegistry implements AutoCloseable {
                     future.get(toolTimeout.toMillis(), TimeUnit.MILLISECONDS);
             return sanitizeResult(rawResult);
         } catch (InterruptedException e) {
-            cancelWorker(future, workerState, releasePermit);
+            cancelWorker(future, workerState, releasePermit, permitReleased, workerDone, toolName);
             Thread.currentThread().interrupt();
             return Map.of(
                     "content",
@@ -170,7 +193,7 @@ public class ToolRegistry implements AutoCloseable {
                     true);
 
         } catch (TimeoutException e) {
-            cancelWorker(future, workerState, releasePermit);
+            cancelWorker(future, workerState, releasePermit, permitReleased, workerDone, toolName);
             return Map.of(
                     "content",
                     List.of(
@@ -200,7 +223,7 @@ public class ToolRegistry implements AutoCloseable {
                     "isError",
                     true);
         } catch (Exception e) {
-            cancelWorker(future, workerState, releasePermit);
+            cancelWorker(future, workerState, releasePermit, permitReleased, workerDone, toolName);
             String sanitizedMsg =
                     SensitiveDataRedactor.redact(
                             e.getMessage() != null ? e.getMessage() : "Execution error");
@@ -218,10 +241,53 @@ public class ToolRegistry implements AutoCloseable {
     }
 
     private void cancelWorker(
-            Future<?> future, AtomicReference<WorkerState> workerState, Runnable releasePermit) {
+            Future<?> future,
+            AtomicReference<WorkerState> workerState,
+            Runnable releasePermit,
+            AtomicBoolean permitReleased,
+            CountDownLatch workerDone,
+            String toolName) {
         future.cancel(true);
         if (workerState.compareAndSet(WorkerState.PENDING, WorkerState.CANCELLED)) {
             releasePermit.run();
+            return;
+        }
+        if (workerState.get() == WorkerState.RUNNING && !permitReleased.get()) {
+            scheduleAbandonedPermitGraceWaiter(workerDone, releasePermit, permitReleased, toolName);
+        }
+    }
+
+    private void scheduleAbandonedPermitGraceWaiter(
+            CountDownLatch workerDone,
+            Runnable releasePermit,
+            AtomicBoolean permitReleased,
+            String toolName) {
+        try {
+            abandonmentWatcherExecutor.submit(
+                    () -> {
+                        try {
+                            boolean completed =
+                                    workerDone.await(
+                                            abandonedPermitGrace.toNanos(), TimeUnit.NANOSECONDS);
+                            if (!completed && !permitReleased.get()) {
+                                LOGGER.log(
+                                        Logger.Level.WARNING,
+                                        "Tool execution worker for {0} did not terminate within"
+                                                + " {1}ms after cancellation; releasing abandoned"
+                                                + " concurrency permit",
+                                        toolName,
+                                        abandonedPermitGrace.toMillis());
+                                releasePermit.run();
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+        } catch (RejectedExecutionException e) {
+            LOGGER.log(
+                    Logger.Level.DEBUG,
+                    "Skipped abandonment grace watcher because ToolRegistry is shutting down",
+                    e);
         }
     }
 
@@ -277,6 +343,7 @@ public class ToolRegistry implements AutoCloseable {
 
     @Override
     public void close() {
+        abandonmentWatcherExecutor.shutdownNow();
         executorService.shutdown();
         try {
             if (!executorService.awaitTermination(2, TimeUnit.SECONDS)) {
