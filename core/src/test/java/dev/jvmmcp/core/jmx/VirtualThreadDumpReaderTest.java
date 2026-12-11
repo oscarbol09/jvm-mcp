@@ -16,11 +16,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.*;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.stream.Stream;
+import javax.management.InstanceNotFoundException;
 import javax.management.MBeanException;
 import javax.management.MBeanServerConnection;
 import javax.management.ObjectName;
+import javax.management.ReflectionException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 @DisplayName("VirtualThreadDumpReader Unit Tests")
 class VirtualThreadDumpReaderTest {
@@ -545,6 +554,139 @@ class VirtualThreadDumpReaderTest {
         Optional<Map<String, Object>> result = reader.readDumpJson();
 
         assertThat(result).isEmpty();
+    }
+
+    @ParameterizedTest
+    @MethodSource("unsupportedDumpExceptions")
+    @DisplayName(
+            "readDumpJson logs unsupported or permission exceptions at DEBUG and returns empty")
+    void shouldLogExpectedUnsupportedExceptionsAtDebug(Exception failure) throws Exception {
+        MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
+        when(mbsc.invoke(any(ObjectName.class), eq("threadDumpToFile"), any(), any()))
+                .thenThrow(failure);
+
+        VirtualThreadDumpReader reader = new VirtualThreadDumpReader(mbsc);
+        List<LogRecord> records =
+                captureDumpReaderLogs(() -> assertThat(reader.readDumpJson()).isEmpty());
+
+        assertThat(records)
+                .anySatisfy(
+                        record -> {
+                            assertThat(record.getLevel()).isEqualTo(Level.FINE);
+                            assertThat(record.getMessage()).contains(failure.getClass().getName());
+                        });
+        assertThat(records).noneMatch(record -> record.getLevel().equals(Level.WARNING));
+    }
+
+    static Stream<Exception> unsupportedDumpExceptions() {
+        return Stream.of(
+                new InstanceNotFoundException("DiagnosticCommand MBean missing"),
+                new ReflectionException(new NoSuchMethodException("threadDumpToFile")),
+                new MBeanException(new RuntimeException("jcmd unsupported")),
+                new UnsupportedOperationException("Virtual threads unsupported"),
+                new SecurityException("JMX diagnostic permission denied"));
+    }
+
+    @Test
+    @DisplayName("readDumpJson logs IOException at WARNING with exception class and message")
+    void shouldLogIoExceptionAtWarning() throws Exception {
+        MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
+        when(mbsc.invoke(any(ObjectName.class), eq("threadDumpToFile"), any(), any()))
+                .thenThrow(new IOException("Broken pipe"));
+
+        VirtualThreadDumpReader reader = new VirtualThreadDumpReader(mbsc);
+        List<LogRecord> records =
+                captureDumpReaderLogs(() -> assertThat(reader.readDumpJson()).isEmpty());
+
+        assertThat(records)
+                .anySatisfy(
+                        record -> {
+                            assertThat(record.getLevel()).isEqualTo(Level.WARNING);
+                            assertThat(record.getMessage())
+                                    .contains("IOException")
+                                    .contains("Broken pipe");
+                        });
+    }
+
+    @Test
+    @DisplayName(
+            "readDumpJson logs malformed JSON IllegalArgumentException at WARNING and deletes temp file")
+    void shouldLogMalformedJsonAtWarningAndDeleteTempFile() throws Exception {
+        MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
+        Path[] writtenPath = new Path[1];
+        when(mbsc.invoke(any(ObjectName.class), eq("threadDumpToFile"), any(), any()))
+                .thenAnswer(
+                        invocation -> {
+                            Object[] args = (Object[]) invocation.getArgument(2);
+                            String[] params = (String[]) args[0];
+                            writtenPath[0] = Path.of(params[2]);
+                            Files.writeString(writtenPath[0], "{not-valid-json");
+                            return "Created " + params[2];
+                        });
+
+        VirtualThreadDumpReader reader = new VirtualThreadDumpReader(mbsc);
+        List<LogRecord> records =
+                captureDumpReaderLogs(() -> assertThat(reader.readDumpJson()).isEmpty());
+
+        assertThat(writtenPath[0]).isNotNull().doesNotExist();
+        assertThat(records)
+                .anySatisfy(
+                        record -> {
+                            assertThat(record.getLevel()).isEqualTo(Level.WARNING);
+                            assertThat(record.getMessage()).contains("IllegalArgumentException");
+                        });
+    }
+
+    @Test
+    @DisplayName("readDumpJson logs unexpected RuntimeException at WARNING and returns empty")
+    void shouldLogUnexpectedRuntimeExceptionAtWarning() throws Exception {
+        MBeanServerConnection mbsc = mock(MBeanServerConnection.class);
+        when(mbsc.invoke(any(ObjectName.class), eq("threadDumpToFile"), any(), any()))
+                .thenThrow(new IllegalStateException("Unexpected JMX proxy state"));
+
+        VirtualThreadDumpReader reader = new VirtualThreadDumpReader(mbsc);
+        List<LogRecord> records =
+                captureDumpReaderLogs(() -> assertThat(reader.readDumpJson()).isEmpty());
+
+        assertThat(records)
+                .anySatisfy(
+                        record -> {
+                            assertThat(record.getLevel()).isEqualTo(Level.WARNING);
+                            assertThat(record.getMessage())
+                                    .contains("IllegalStateException")
+                                    .contains("Unexpected JMX proxy state");
+                        });
+    }
+
+    private static List<LogRecord> captureDumpReaderLogs(Runnable action) {
+        Logger julLogger = Logger.getLogger(VirtualThreadDumpReader.class.getName());
+        Level previousLevel = julLogger.getLevel();
+        boolean previousUseParentHandlers = julLogger.getUseParentHandlers();
+        List<LogRecord> records = new ArrayList<>();
+        Handler handler =
+                new Handler() {
+                    @Override
+                    public void publish(LogRecord record) {
+                        records.add(record);
+                    }
+
+                    @Override
+                    public void flush() {}
+
+                    @Override
+                    public void close() {}
+                };
+        julLogger.setUseParentHandlers(false);
+        julLogger.setLevel(Level.ALL);
+        julLogger.addHandler(handler);
+        try {
+            action.run();
+        } finally {
+            julLogger.removeHandler(handler);
+            julLogger.setLevel(previousLevel);
+            julLogger.setUseParentHandlers(previousUseParentHandlers);
+        }
+        return records;
     }
 
     @Test

@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import javax.management.JMException;
 import javax.management.MBeanServerConnection;
 import javax.management.ObjectName;
 
@@ -118,8 +119,26 @@ public class VirtualThreadDumpReader {
             return Optional.of(SimpleJson.parseObject(content));
         } catch (DumpTooLargeException e) {
             throw e;
-        } catch (Exception e) {
-            // Unsupported JVM, permission failure, MBean missing, I/O error, or malformed JSON
+        } catch (JMException | UnsupportedOperationException | SecurityException e) {
+            // Expected on pre-Java 21 JVMs, non-HotSpot VMs, or restricted environments
+            LOGGER.log(
+                    Logger.Level.DEBUG,
+                    "Virtual thread dump is unavailable ("
+                            + e.getClass().getName()
+                            + ": "
+                            + e.getMessage()
+                            + ")",
+                    e);
+            return Optional.empty();
+        } catch (IOException | RuntimeException e) {
+            LOGGER.log(
+                    Logger.Level.WARNING,
+                    "Failed to read or parse virtual thread dump ("
+                            + e.getClass().getName()
+                            + ": "
+                            + e.getMessage()
+                            + ")",
+                    e);
             return Optional.empty();
         } finally {
             if (tempFile != null) {
