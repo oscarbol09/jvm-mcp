@@ -20,6 +20,9 @@ import java.util.Objects;
 /** Handles Spring bean inspection tools: list_spring_beans, get_bean_detail. */
 public class SpringBeansToolHandler implements ToolHandler {
 
+    private static final System.Logger LOG =
+            System.getLogger(SpringBeansToolHandler.class.getName());
+
     @FunctionalInterface
     public interface JmxConnector {
         JmxConnectionManager connect(VirtualMachine vm, long pid) throws Exception;
@@ -327,7 +330,11 @@ public class SpringBeansToolHandler implements ToolHandler {
             if (vm != null && !jmxManagerOwnsVm[0]) {
                 try {
                     attachService.detach(vm);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    LOG.log(
+                            System.Logger.Level.DEBUG,
+                            "Failed to detach from JVM pid=" + pid + " during cleanup",
+                            e);
                 }
             }
         }

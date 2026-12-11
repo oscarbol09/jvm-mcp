@@ -27,6 +27,8 @@ import picocli.CommandLine.Parameters;
         mixinStandardHelpOptions = true)
 public class MemoryCommand implements Callable<Integer> {
 
+    private static final System.Logger LOG = System.getLogger(MemoryCommand.class.getName());
+
     private static final String UNBOUNDED_LABEL = "unbounded";
     private static final String UNKNOWN_PERCENT_LABEL = "N/A";
 
@@ -258,7 +260,11 @@ public class MemoryCommand implements Callable<Integer> {
                 if (vm != null && !jmxManagerOwnsVm[0]) {
                     try {
                         attachService.detach(vm);
-                    } catch (Exception ignored) {
+                    } catch (Exception e) {
+                        LOG.log(
+                                System.Logger.Level.DEBUG,
+                                "Failed to detach from JVM pid=" + pid + " during cleanup",
+                                e);
                     }
                 }
             }

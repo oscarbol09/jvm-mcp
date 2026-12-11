@@ -11,6 +11,8 @@ import picocli.CommandLine.Command;
         description = "Check environment readiness for JVM-MCP")
 public class DoctorCommand implements Callable<Integer> {
 
+    private static final System.Logger LOG = System.getLogger(DoctorCommand.class.getName());
+
     private final JvmAttachService attachService;
 
     public DoctorCommand() {
@@ -158,8 +160,12 @@ public class DoctorCommand implements Callable<Integer> {
                                     + val
                                     + ". Non-child attach requires target JVM to allow ptrace or matching UID/CAP_SYS_PTRACE capability.");
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 // Ignore if permission denied reading procfs
+                LOG.log(
+                        System.Logger.Level.DEBUG,
+                        "Failed to read ptrace_scope from " + ptracePath,
+                        e);
             }
         }
     }
@@ -187,8 +193,9 @@ public class DoctorCommand implements Callable<Integer> {
             }
             return process.exitValue() == 0
                     && "1".equals(new String(process.getInputStream().readAllBytes()).trim());
-        } catch (Exception ignored) {
+        } catch (Exception e) {
             // The sysctl key is unavailable on Intel Macs and other non-Rosetta systems.
+            LOG.log(System.Logger.Level.DEBUG, "Failed to check Rosetta translation via sysctl", e);
             return false;
         }
     }

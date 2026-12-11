@@ -23,6 +23,8 @@ import picocli.CommandLine.Parameters;
         mixinStandardHelpOptions = true)
 public class ThreadsCommand implements Callable<Integer> {
 
+    private static final System.Logger LOG = System.getLogger(ThreadsCommand.class.getName());
+
     @Parameters(index = "0", description = "Target JVM Process ID (PID)")
     long pid;
 
@@ -170,7 +172,11 @@ public class ThreadsCommand implements Callable<Integer> {
                 if (vm != null && !jmxManagerOwnsVm[0]) {
                     try {
                         attachService.detach(vm);
-                    } catch (Exception ignored) {
+                    } catch (Exception e) {
+                        LOG.log(
+                                System.Logger.Level.DEBUG,
+                                "Failed to detach from JVM pid=" + pid + " during cleanup",
+                                e);
                     }
                 }
             }
@@ -209,7 +215,11 @@ public class ThreadsCommand implements Callable<Integer> {
             return vm == null
                     ? System.getProperty("java.specification.version")
                     : vm.getSystemProperties().getProperty("java.specification.version");
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            LOG.log(
+                    System.Logger.Level.DEBUG,
+                    "Failed to read java.specification.version from target JVM pid=" + pid,
+                    e);
             return null;
         }
     }

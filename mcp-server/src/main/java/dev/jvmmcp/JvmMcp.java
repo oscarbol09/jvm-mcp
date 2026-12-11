@@ -25,6 +25,8 @@ import picocli.CommandLine.IVersionProvider;
         })
 public class JvmMcp implements Callable<Integer> {
 
+    private static final System.Logger LOG = System.getLogger(JvmMcp.class.getName());
+
     public static class VersionProvider implements IVersionProvider {
         @Override
         public String[] getVersion() {
@@ -54,8 +56,12 @@ public class JvmMcp implements Callable<Integer> {
                         && !propVersion.startsWith("${")) {
                     return propVersion.trim();
                 }
-            } catch (IOException ignored) {
+            } catch (IOException e) {
                 // fall through to default fallback
+                LOG.log(
+                        System.Logger.Level.DEBUG,
+                        "Failed to read /version.properties, falling back to default version",
+                        e);
             }
         }
         return "1.2.0";

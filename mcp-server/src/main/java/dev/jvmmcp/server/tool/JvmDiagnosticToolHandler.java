@@ -20,6 +20,9 @@ import java.util.Map;
  */
 public class JvmDiagnosticToolHandler implements ToolHandler {
 
+    private static final System.Logger LOG =
+            System.getLogger(JvmDiagnosticToolHandler.class.getName());
+
     @FunctionalInterface
     public interface JmxConnector {
         JmxConnectionManager connect(VirtualMachine vm, long pid) throws Exception;
@@ -506,7 +509,11 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
             if (vm != null && !detached) {
                 try {
                     attachService.detach(vm);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    LOG.log(
+                            System.Logger.Level.DEBUG,
+                            "Failed to detach from JVM pid=" + pid + " during cleanup",
+                            e);
                 }
             }
         }
@@ -519,7 +526,11 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
             return vm == null
                     ? System.getProperty("java.specification.version")
                     : vm.getSystemProperties().getProperty("java.specification.version");
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            LOG.log(
+                    System.Logger.Level.DEBUG,
+                    "Failed to read java.specification.version from target JVM",
+                    e);
             return null;
         }
     }
