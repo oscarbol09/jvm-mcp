@@ -141,6 +141,86 @@ class BeansCommandTest {
     }
 
     @Test
+    @DisplayName("beans --actuator-token overrides ACTUATOR_USER/ACTUATOR_PASSWORD from the env")
+    void shouldLetCliTokenOverrideEnvBasicCredentials() {
+        Map<String, String> env = Map.of("ACTUATOR_USER", "env-user", "ACTUATOR_PASSWORD", "pw");
+        BeansCommand command = new BeansCommand(mockAttachService, env::get);
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(new ByteArrayOutputStream()));
+            int exitCode =
+                    new CommandLine(command)
+                            .execute("--actuator", serverBaseUrl, "--actuator-token", "tok");
+
+            assertThat(exitCode).isZero();
+        } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
+    @DisplayName("beans --actuator-user/--actuator-password override ACTUATOR_TOKEN from the env")
+    void shouldLetCliBasicCredentialsOverrideEnvToken() {
+        Map<String, String> env = Map.of("ACTUATOR_TOKEN", "env-token");
+        BeansCommand command = new BeansCommand(mockAttachService, env::get);
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(new ByteArrayOutputStream()));
+            int exitCode =
+                    new CommandLine(command)
+                            .execute(
+                                    "--actuator",
+                                    serverBaseUrl,
+                                    "--actuator-user",
+                                    "admin",
+                                    "--actuator-password",
+                                    "pw");
+
+            assertThat(exitCode).isZero();
+        } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
+    @DisplayName("beans --actuator-user takes its password from ACTUATOR_PASSWORD")
+    void shouldFillMissingPasswordFromEnv() {
+        Map<String, String> env = Map.of("ACTUATOR_PASSWORD", "pw", "ACTUATOR_TOKEN", "env-token");
+        BeansCommand command = new BeansCommand(mockAttachService, env::get);
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(new ByteArrayOutputStream()));
+            int exitCode =
+                    new CommandLine(command)
+                            .execute("--actuator", serverBaseUrl, "--actuator-user", "admin");
+
+            assertThat(exitCode).isZero();
+        } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
+    @DisplayName("beans rejects conflicting ACTUATOR_TOKEN and ACTUATOR_USER when no flag is set")
+    void shouldStillRejectConflictingEnvCredentials() {
+        Map<String, String> env =
+                Map.of(
+                        "ACTUATOR_TOKEN", "env-token",
+                        "ACTUATOR_USER", "env-user",
+                        "ACTUATOR_PASSWORD", "pw");
+        BeansCommand command = new BeansCommand(mockAttachService, env::get);
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(new ByteArrayOutputStream()));
+            int exitCode = new CommandLine(command).execute("--actuator", serverBaseUrl);
+
+            assertThat(exitCode).isEqualTo(1);
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @Test
     @DisplayName("beans command with missing PID and no actuator URL should return error exit code")
     void shouldFailOnMissingPidAndActuator() {
         CommandLine cmd = new CommandLine(new JvmMcp());

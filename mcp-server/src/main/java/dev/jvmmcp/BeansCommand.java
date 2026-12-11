@@ -92,14 +92,26 @@ public class BeansCommand implements Callable<Integer> {
 
     @Override
     public Integer call() {
-        String effectiveToken =
-                actuatorToken != null ? actuatorToken : envProvider.apply("ACTUATOR_TOKEN");
-        String effectiveUser =
-                actuatorUser != null ? actuatorUser : envProvider.apply("ACTUATOR_USER");
-        String effectivePassword =
-                actuatorPassword != null
-                        ? actuatorPassword
-                        : envProvider.apply("ACTUATOR_PASSWORD");
+        // Explicit CLI credentials pick the auth mode, so ACTUATOR_* variables for the
+        // other mode are ignored (same precedence as ActuatorCommand). Environment
+        // variables only fill in the half of a username/password pair not passed on the
+        // command line, or supply everything when no credential flag is given.
+        boolean cliBasic = actuatorUser != null || actuatorPassword != null;
+        String effectiveToken = actuatorToken;
+        String effectiveUser = actuatorUser;
+        String effectivePassword = actuatorPassword;
+        if (cliBasic) {
+            if (effectiveUser == null) {
+                effectiveUser = envProvider.apply("ACTUATOR_USER");
+            }
+            if (effectivePassword == null) {
+                effectivePassword = envProvider.apply("ACTUATOR_PASSWORD");
+            }
+        } else if (actuatorToken == null) {
+            effectiveToken = envProvider.apply("ACTUATOR_TOKEN");
+            effectiveUser = envProvider.apply("ACTUATOR_USER");
+            effectivePassword = envProvider.apply("ACTUATOR_PASSWORD");
+        }
 
         ActuatorAuth auth =
                 new ActuatorAuth(effectiveUser, effectivePassword, effectiveToken, insecure);
