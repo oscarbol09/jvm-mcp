@@ -11,10 +11,21 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Handles JSON-RPC 2.0 protocol dispatching for MCP server. */
+/**
+ * Handles JSON-RPC 2.0 protocol dispatching for the MCP server.
+ *
+ * <p>Supports both the legacy {@code 2024-11-05} protocol revision and the {@code 2026-07-28}
+ * revision (including {@code server/discover}). Both {@code tools/list} and {@code tools/call}
+ * intentionally permit stateless invocations without requiring a prior {@code initialize} or {@code
+ * notifications/initialized} handshake, supporting both MCP {@code 2026-07-28} stateless clients
+ * and legacy stdio clients that issue tool requests directly after {@code initialize}.
+ */
 public class McpDispatcher {
 
     public static final String PROTOCOL_VERSION = "2024-11-05";
+    public static final String LATEST_PROTOCOL_VERSION = "2026-07-28";
+    public static final List<String> SUPPORTED_PROTOCOL_VERSIONS =
+            List.of(LATEST_PROTOCOL_VERSION, PROTOCOL_VERSION);
 
     private enum LifecycleState {
         UNINITIALIZED,
@@ -27,6 +38,8 @@ public class McpDispatcher {
     private final String serverVersion;
     private final AtomicReference<LifecycleState> lifecycleState =
             new AtomicReference<>(LifecycleState.UNINITIALIZED);
+    private final AtomicReference<String> negotiatedProtocolVersion =
+            new AtomicReference<>(PROTOCOL_VERSION);
 
     public McpDispatcher(ToolRegistry toolRegistry) {
         this(toolRegistry, "jvm-mcp", JvmMcp.getVersion());
@@ -38,8 +51,17 @@ public class McpDispatcher {
         this.serverVersion = serverVersion;
     }
 
+    /** Returns whether a client has completed {@code notifications/initialized}. */
     public boolean isInitialized() {
         return lifecycleState.get() == LifecycleState.INITIALIZED;
+    }
+
+    /**
+     * Returns the MCP protocol version negotiated during {@code initialize}, or {@link
+     * #PROTOCOL_VERSION} when running statelessly before initialization.
+     */
+    public String getNegotiatedProtocolVersion() {
+        return negotiatedProtocolVersion.get();
     }
 
     /**
@@ -179,8 +201,9 @@ public class McpDispatcher {
             if (params == null) {
                 return invalidParamsError("Invalid params: 'params' must be an object");
             }
-            if (params.containsKey("protocolVersion") && params.get("protocolVersion") != null) {
-                if (!(params.get("protocolVersion") instanceof String pv) || pv.isBlank()) {
+            Object rawVersion = params.get("protocolVersion");
+            if (params.containsKey("protocolVersion") && rawVersion != null) {
+                if (!(rawVersion instanceof String pv) || pv.isBlank()) {
                     return invalidParamsError(
                             "Invalid params: 'protocolVersion' must be a non-empty string");
                 }
@@ -195,9 +218,14 @@ public class McpDispatcher {
                     && !(params.get("clientInfo") instanceof Map<?, ?>)) {
                 return invalidParamsError("Invalid params: 'clientInfo' must be an object");
             }
+            String negotiatedVersion =
+                    rawVersion instanceof String pv && SUPPORTED_PROTOCOL_VERSIONS.contains(pv)
+                            ? pv
+                            : PROTOCOL_VERSION;
+            negotiatedProtocolVersion.set(negotiatedVersion);
             lifecycleState.set(LifecycleState.INITIALIZING);
             return Map.of(
-                    "protocolVersion", PROTOCOL_VERSION,
+                    "protocolVersion", negotiatedVersion,
                     "capabilities", Map.of("tools", Map.of()),
                     "serverInfo", Map.of("name", serverName, "version", serverVersion));
         }
@@ -209,6 +237,26 @@ public class McpDispatcher {
             }
             lifecycleState.set(LifecycleState.INITIALIZED);
             return Map.of();
+        }
+
+        if ("server/discover".equals(method)) {
+            Map<String, Object> params = requireObjectParams(req);
+            if (params == null) {
+                return invalidParamsError("Invalid params: 'params' must be an object");
+            }
+            return Map.of(
+                    "resultType",
+                    "complete",
+                    "supportedVersions",
+                    SUPPORTED_PROTOCOL_VERSIONS,
+                    "capabilities",
+                    Map.of("tools", Map.of()),
+                    "_meta",
+                    Map.of(
+                            "io.modelcontextprotocol/serverInfo",
+                            Map.of("name", serverName, "version", serverVersion)),
+                    "instructions",
+                    "JVM diagnostic MCP server exposing local JVM, Spring Boot, HikariCP, Actuator, and PostgreSQL inspection tools.");
         }
 
         if ("ping".equals(method)) {
