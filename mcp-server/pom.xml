@@ -20,13 +20,8 @@
       <artifactId>picocli</artifactId>
       <version>${picocli.version}</version>
     </dependency>
-    <!-- Official MCP SDK (Pure Java) -->
-    <!-- Tracked under Roadmap Phase 0; un-comment once stabilized in Maven Central -->
-    <!-- <dependency>
-            <groupId>io.modelcontextprotocol.sdk</groupId>
-            <artifactId>mcp</artifactId>
-            <version>${mcp.sdk.version}</version>
-        </dependency> -->
+    <!-- Official MCP SDK (Pure Java): io.modelcontextprotocol.sdk:mcp -->
+    <!-- Tracked under Roadmap Phase 9; add dependency and version property once stabilized in Maven Central -->
     <!-- Test Dependencies -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
