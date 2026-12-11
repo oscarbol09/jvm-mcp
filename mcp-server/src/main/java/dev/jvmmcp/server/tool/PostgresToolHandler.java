@@ -2,10 +2,13 @@ package dev.jvmmcp.server.tool;
 
 import dev.jvmmcp.core.pg.PostgresSchemaReader;
 import dev.jvmmcp.core.util.SimpleJson;
+import java.lang.System.Logger;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
@@ -18,10 +21,15 @@ public class PostgresToolHandler implements ToolHandler {
         PostgresSchemaReader create(String url, String user, String password) throws Exception;
     }
 
+    private static final Logger LOGGER = System.getLogger(PostgresToolHandler.class.getName());
+    private static final int DEFAULT_POSTGRES_PORT = 5432;
     private static final long MAX_MIN_TABLE_SIZE_MB = Long.MAX_VALUE / (1024L * 1024L);
 
     private final SchemaReaderFactory readerFactory;
     private final Function<String, String> envProvider;
+    private final String defaultUrl;
+    private final boolean requireConfiguredUrlForEnvAuth;
+    private final AtomicBoolean warnedUnboundEnvAuth = new AtomicBoolean();
 
     public PostgresToolHandler() {
         this(PostgresSchemaReader::new, System::getenv);
@@ -33,8 +41,43 @@ public class PostgresToolHandler implements ToolHandler {
 
     public PostgresToolHandler(
             SchemaReaderFactory readerFactory, Function<String, String> envProvider) {
+        this(readerFactory, envProvider, null, false);
+    }
+
+    public PostgresToolHandler(
+            SchemaReaderFactory readerFactory,
+            Function<String, String> envProvider,
+            String defaultUrl,
+            boolean requireConfiguredUrlForEnvAuth) {
         this.readerFactory = readerFactory;
         this.envProvider = envProvider;
+        this.defaultUrl = defaultUrl;
+        this.requireConfiguredUrlForEnvAuth = requireConfiguredUrlForEnvAuth;
+    }
+
+    private boolean hasDefaultUrl() {
+        return defaultUrl != null && !defaultUrl.isBlank();
+    }
+
+    private List<String> requiredUrlArguments() {
+        return hasDefaultUrl() ? List.of() : List.of("url");
+    }
+
+    private Map<String, Object> urlSchema() {
+        if (hasDefaultUrl()) {
+            return Map.of(
+                    "type",
+                    "string",
+                    "description",
+                    "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)",
+                    "default",
+                    defaultUrl);
+        }
+        return Map.of(
+                "type",
+                "string",
+                "description",
+                "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)");
     }
 
     @Override
@@ -72,12 +115,7 @@ public class PostgresToolHandler implements ToolHandler {
                                                         "type", "string",
                                                         "description",
                                                                 "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
-                                        "url",
-                                                Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "description",
-                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
+                                        "url", urlSchema(),
                                         "schema",
                                                 Map.of(
                                                         "type",
@@ -85,7 +123,7 @@ public class PostgresToolHandler implements ToolHandler {
                                                         "description",
                                                         "Target schema (default: public)")),
                                 "required",
-                                List.of("url"))),
+                                requiredUrlArguments())),
                 Map.of(
                         "name",
                         "find_missing_indexes",
@@ -113,12 +151,7 @@ public class PostgresToolHandler implements ToolHandler {
                                                         "type", "string",
                                                         "description",
                                                                 "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
-                                        "url",
-                                                Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "description",
-                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
+                                        "url", urlSchema(),
                                         "schema",
                                                 Map.of(
                                                         "type",
@@ -138,7 +171,7 @@ public class PostgresToolHandler implements ToolHandler {
                                                         "description",
                                                         "Minimum table size in MiB (default: 1, 0 disables the size filter)")),
                                 "required",
-                                List.of("url"))),
+                                requiredUrlArguments())),
                 Map.of(
                         "name",
                         "find_slow_queries",
@@ -166,12 +199,7 @@ public class PostgresToolHandler implements ToolHandler {
                                                         "type", "string",
                                                         "description",
                                                                 "Database password (default: PGPASSWORD, then PG_PASSWORD)"),
-                                        "url",
-                                                Map.of(
-                                                        "type",
-                                                        "string",
-                                                        "description",
-                                                        "JDBC URL (e.g. jdbc:postgresql://localhost:5432/db)"),
+                                        "url", urlSchema(),
                                         "limit",
                                                 Map.of(
                                                         "type",
@@ -186,18 +214,54 @@ public class PostgresToolHandler implements ToolHandler {
                                                         "description",
                                                         "Maximum number of slow queries to return (default: 20, max: 100)")),
                                 "required",
-                                List.of("url"))));
+                                requiredUrlArguments())));
     }
 
     @Override
     public Map<String, Object> execute(String toolName, Map<String, Object> args) throws Exception {
-        String url = ToolArgs.getStringArg(args, "url", true);
+        String explicitUrl = ToolArgs.getStringArg(args, "url", false);
+        boolean hasDefaultUrl = hasDefaultUrl();
+        if (hasDefaultUrl) {
+            PostgresSchemaReader.validateJdbcUrl(defaultUrl);
+        }
+        String url;
+        if (explicitUrl == null || explicitUrl.isBlank()) {
+            if (!hasDefaultUrl) {
+                ToolArgs.getStringArg(args, "url", true);
+            }
+            url = defaultUrl;
+        } else {
+            url = explicitUrl;
+        }
         PostgresSchemaReader.validateJdbcUrl(url);
         url = withDefaultDatabase(url);
+
         String userArg = ToolArgs.getStringArg(args, "user", false);
         String passwordArg = ToolArgs.getStringArg(args, "password", false);
-        String user = userArg != null ? userArg : firstEnv("PGUSER", "PG_USER");
-        String password = passwordArg != null ? passwordArg : firstEnv("PGPASSWORD", "PG_PASSWORD");
+        String user;
+        String password;
+        boolean envCredentialsUsed = false;
+
+        if (requireConfiguredUrlForEnvAuth && !hasDefaultUrl) {
+            warnIfUnboundEnvCredentialsPresent();
+            user = userArg;
+            password = passwordArg;
+        } else {
+            String envUser = firstEnv("PGUSER", "PG_USER");
+            String envPassword = firstEnv("PGPASSWORD", "PG_PASSWORD");
+            boolean usedEnvUser = userArg == null && envUser != null;
+            boolean usedEnvPassword = passwordArg == null && envPassword != null;
+            user = userArg != null ? userArg : envUser;
+            password = passwordArg != null ? passwordArg : envPassword;
+            envCredentialsUsed =
+                    (usedEnvUser && !envUser.isEmpty())
+                            || (usedEnvPassword && !envPassword.isEmpty());
+        }
+
+        if (hasDefaultUrl && envCredentialsUsed && !sameTarget(defaultUrl, url)) {
+            throw new IllegalArgumentException(
+                    "SSRF Protection: Configured PostgreSQL environment credentials can only be used with the configured --pg target");
+        }
 
         List<Map<String, Object>> content = new ArrayList<>();
         try (PostgresSchemaReader reader = readerFactory.create(url, user, password)) {
@@ -261,6 +325,39 @@ public class PostgresToolHandler implements ToolHandler {
         }
 
         return Map.of("content", content);
+    }
+
+    private void warnIfUnboundEnvCredentialsPresent() {
+        String envUser = firstEnv("PGUSER", "PG_USER");
+        String envPassword = firstEnv("PGPASSWORD", "PG_PASSWORD");
+        boolean hasAnyEnvAuth =
+                (envUser != null && !envUser.isBlank())
+                        || (envPassword != null && !envPassword.isEmpty());
+        if (hasAnyEnvAuth && warnedUnboundEnvAuth.compareAndSet(false, true)) {
+            LOGGER.log(
+                    Logger.Level.WARNING,
+                    "Ignoring PGUSER/PGPASSWORD environment credentials because --pg is not configured.");
+        }
+    }
+
+    private static boolean sameTarget(String firstUrl, String secondUrl) {
+        URI first = parseJdbcUri(firstUrl);
+        URI second = parseJdbcUri(secondUrl);
+        return first.getHost().equalsIgnoreCase(second.getHost())
+                && effectivePort(first) == effectivePort(second);
+    }
+
+    private static URI parseJdbcUri(String jdbcUrl) {
+        URI uri = URI.create(jdbcUrl.substring("jdbc:".length()));
+        if (uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new IllegalArgumentException(
+                    "SSRF Protection: Missing host in PostgreSQL JDBC URL");
+        }
+        return uri;
+    }
+
+    private static int effectivePort(URI uri) {
+        return uri.getPort() != -1 ? uri.getPort() : DEFAULT_POSTGRES_PORT;
     }
 
     private String firstEnv(String canonical, String legacy) {

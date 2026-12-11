@@ -1,12 +1,16 @@
 package dev.jvmmcp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
 import dev.jvmmcp.core.attach.AttachResult;
 import dev.jvmmcp.core.attach.JvmAttachService;
+import dev.jvmmcp.core.model.Framework;
+import dev.jvmmcp.core.model.JvmProcess;
 import dev.jvmmcp.core.util.SimpleJson;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
@@ -637,6 +641,147 @@ class ServeCommandTest {
         } finally {
             System.setOut(originalOut);
             server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("serve command rejects --restrict-pid without --attach before startup")
+    void shouldRejectRestrictPidWithoutAttach() {
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        java.io.InputStream unreadableInput =
+                new java.io.InputStream() {
+                    @Override
+                    public int read() {
+                        throw new AssertionError(
+                                "input should not be read when --restrict-pid lacks --attach");
+                    }
+                };
+        ServeCommand command = new ServeCommand(mockAttachService, unreadableInput);
+
+        try {
+            System.setErr(new PrintStream(err));
+            int exitCode = new CommandLine(command).execute("--restrict-pid");
+
+            assertThat(exitCode).isEqualTo(CommandLine.ExitCode.USAGE);
+            assertThat(err.toString()).contains("--restrict-pid").contains("Usage:");
+            verifyNoInteractions(mockAttachService);
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @Test
+    @DisplayName("--restrict-pid filters list_jvms and rejects other PIDs across handlers")
+    void shouldEnforceRestrictPidAcrossTools() throws Exception {
+        when(mockAttachService.attach("100")).thenReturn(AttachResult.success("100", null));
+        when(mockAttachService.listJvms())
+                .thenReturn(
+                        List.of(
+                                new JvmProcess(
+                                        100L,
+                                        "AllowedApp",
+                                        "dev.jvmmcp.AllowedApp",
+                                        "21",
+                                        Framework.PLAIN_JAVA,
+                                        true),
+                                new JvmProcess(
+                                        200L,
+                                        "OtherApp",
+                                        "dev.jvmmcp.OtherApp",
+                                        "21",
+                                        Framework.PLAIN_JAVA,
+                                        true)));
+
+        String input =
+                String.join(
+                                "\n",
+                                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_jvms\",\"arguments\":{}}}",
+                                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_memory_summary\",\"arguments\":{\"pid\":200}}}",
+                                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_spring_beans\",\"arguments\":{\"pid\":200}}}")
+                        + "\n";
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(out));
+            ServeCommand command =
+                    new ServeCommand(
+                            mockAttachService,
+                            new java.io.ByteArrayInputStream(
+                                    input.getBytes(StandardCharsets.UTF_8)));
+
+            int exitCode = new CommandLine(command).execute("--attach", "100", "--restrict-pid");
+            assertThat(exitCode).isZero();
+
+            String[] lines = out.toString(StandardCharsets.UTF_8).trim().split("\\R");
+            assertThat(lines).hasSize(3);
+
+            Map<String, Object> listResult = asMap(SimpleJson.parseObject(lines[0]).get("result"));
+            String jvmsJson = asListOfMaps(listResult.get("content")).get(0).get("text").toString();
+            assertThat(jvmsJson).contains("AllowedApp").doesNotContain("OtherApp");
+
+            Map<String, Object> memoryResult =
+                    asMap(SimpleJson.parseObject(lines[1]).get("result"));
+            assertThat(memoryResult.get("isError")).isEqualTo(true);
+            assertThat(asListOfMaps(memoryResult.get("content")).get(0).get("text").toString())
+                    .contains("Target PID 200 is not permitted; server is restricted to PID 100");
+
+            Map<String, Object> beansResult = asMap(SimpleJson.parseObject(lines[2]).get("result"));
+            assertThat(beansResult.get("isError")).isEqualTo(true);
+            assertThat(asListOfMaps(beansResult.get("content")).get(0).get("text").toString())
+                    .contains("Target PID 200 is not permitted; server is restricted to PID 100");
+
+            verify(mockAttachService, never()).attach("200");
+        } finally {
+            System.setOut(originalOut);
+        }
+    }
+
+    @Test
+    @DisplayName("--pg configures default PostgreSQL URL in serve tool definitions")
+    void shouldExposeDefaultPgUrlInToolSchemasWhenConfigured() throws Exception {
+        String pgUrl = "jdbc:postgresql://localhost:5432/mydb";
+        String input = "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/list\"}\n";
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        try {
+            System.setOut(new PrintStream(out));
+            ServeCommand command =
+                    new ServeCommand(
+                            mockAttachService,
+                            new java.io.ByteArrayInputStream(
+                                    input.getBytes(StandardCharsets.UTF_8)));
+
+            int exitCode = new CommandLine(command).execute("--pg", pgUrl);
+            assertThat(exitCode).isZero();
+
+            Map<String, Object> response = SimpleJson.parseObject(out.toString().trim());
+            Map<String, Object> result = asMap(response.get("result"));
+            List<Map<String, Object>> tools = asListOfMaps(result.get("tools"));
+            assertThat(tools).isNotNull();
+
+            List<Map<String, Object>> pgTools =
+                    tools.stream()
+                            .filter(
+                                    tool ->
+                                            List.of(
+                                                            "inspect_pg_schema",
+                                                            "find_missing_indexes",
+                                                            "find_slow_queries")
+                                                    .contains(tool.get("name")))
+                            .toList();
+            assertThat(pgTools).hasSize(3);
+            for (Map<String, Object> tool : pgTools) {
+                Map<String, Object> schema = asMap(tool.get("inputSchema"));
+                Map<String, Object> properties = asMap(schema.get("properties"));
+                Map<String, Object> urlProp = asMap(properties.get("url"));
+                assertThat(urlProp).containsEntry("default", pgUrl);
+                assertThat((List<?>) schema.get("required")).isEmpty();
+            }
+        } finally {
+            System.setOut(originalOut);
         }
     }
 }

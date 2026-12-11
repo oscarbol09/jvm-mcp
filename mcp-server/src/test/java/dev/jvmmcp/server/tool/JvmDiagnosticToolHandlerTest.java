@@ -3,6 +3,7 @@ package dev.jvmmcp.server.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -650,5 +651,127 @@ class JvmDiagnosticToolHandlerTest {
         assertThatThrownBy(() -> handler.execute("get_memory_summary", args))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("pid");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {
+                "get_memory_summary",
+                "get_thread_diagnostics",
+                "get_heap_histogram",
+                "get_thread_dump",
+                "get_blocked_threads",
+                "list_hikari_pools"
+            })
+    @DisplayName("restrictToDefaultPid rejects any different target PID before attaching")
+    void testRestrictPidRejectsOtherPids(String toolName) {
+        JvmDiagnosticToolHandler handler =
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123, true);
+
+        assertThatThrownBy(() -> handler.execute(toolName, Map.of("pid", 456)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Target PID 456 is not permitted; server is restricted to PID 123");
+
+        verify(mockAttachService, never()).attach(org.mockito.Mockito.anyString());
+    }
+
+    @Test
+    @DisplayName("restrictToDefaultPid permits omitted PID and matching explicit PID")
+    void testRestrictPidAllowsDefaultAndMatchingPid() {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
+
+        JvmDiagnosticToolHandler handler =
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123, true);
+
+        assertThatThrownBy(() -> handler.execute("get_memory_summary", Map.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PID 123 was not found");
+        assertThatThrownBy(() -> handler.execute("get_memory_summary", Map.of("pid", 123)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PID 123 was not found");
+
+        verify(mockAttachService, org.mockito.Mockito.times(2)).attach("123");
+    }
+
+    @Test
+    @DisplayName("list_jvms filters to defaultPid only when restrictToDefaultPid is enabled")
+    void testListJvmsFiltersWhenRestricted() throws Exception {
+        when(mockAttachService.listJvms())
+                .thenReturn(
+                        List.of(
+                                new JvmProcess(
+                                        123L,
+                                        "dev.jvmmcp.AllowedApp",
+                                        "dev.jvmmcp.AllowedApp",
+                                        "21",
+                                        Framework.PLAIN_JAVA,
+                                        true),
+                                new JvmProcess(
+                                        456L,
+                                        "dev.jvmmcp.OtherApp",
+                                        "dev.jvmmcp.OtherApp",
+                                        "21",
+                                        Framework.PLAIN_JAVA,
+                                        true)));
+
+        JvmDiagnosticToolHandler restricted =
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123, true);
+        Map<String, Object> restrictedResult = restricted.execute("list_jvms", Map.of());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> restrictedContent =
+                (List<Map<String, Object>>) restrictedResult.get("content");
+        String restrictedJson = restrictedContent.get(0).get("text").toString();
+        assertThat(restrictedJson).contains("AllowedApp").doesNotContain("OtherApp");
+
+        JvmDiagnosticToolHandler unrestricted =
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123);
+        Map<String, Object> unrestrictedResult = unrestricted.execute("list_jvms", Map.of());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> unrestrictedContent =
+                (List<Map<String, Object>>) unrestrictedResult.get("content");
+        String unrestrictedJson = unrestrictedContent.get(0).get("text").toString();
+        assertThat(unrestrictedJson).contains("AllowedApp").contains("OtherApp");
+    }
+
+    @Test
+    @DisplayName(
+            "get_thread_dump with includeVirtualThreads tolerates system property lookup failure")
+    void testGetThreadDumpHandlesSpecVersionLookupFailure() throws Exception {
+        when(mockAttachService.attach("100")).thenReturn(AttachResult.success("100", mockVm));
+        when(mockVm.getSystemProperties()).thenThrow(new IOException("Attach pipe closed"));
+
+        JvmDiagnosticToolHandler handler =
+                new JvmDiagnosticToolHandler(
+                        mockAttachService, (vm, p) -> JmxConnectionManager.connectLocal());
+
+        try (var clients =
+                org.mockito.Mockito.mockConstruction(
+                        dev.jvmmcp.core.jmx.ThreadMXBeanClient.class,
+                        (mock, context) ->
+                                when(mock.getThreadDump(100L, false, false, true, null))
+                                        .thenReturn(
+                                                new dev.jvmmcp.core.model.ThreadDump(
+                                                        100L,
+                                                        java.time.Instant.EPOCH,
+                                                        0,
+                                                        List.of())))) {
+            Map<String, Object> result =
+                    handler.execute(
+                            "get_thread_dump", Map.of("pid", 100, "includeVirtualThreads", true));
+
+            assertThat(result.get("isError")).isNull();
+            verify(clients.constructed().getFirst()).getThreadDump(100L, false, false, true, null);
+        }
+    }
+
+    @Test
+    @DisplayName("withDefaultPid rejects restrictToDefaultPid when defaultPid is null")
+    void testRestrictPidRequiresDefaultPid() {
+        assertThatThrownBy(
+                        () ->
+                                JvmDiagnosticToolHandler.withDefaultPid(
+                                        mockAttachService, null, true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("defaultPid");
     }
 }

@@ -16,6 +16,11 @@ import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -527,5 +532,290 @@ class PostgresToolHandlerTest {
                                         Map.of("url", "jdbc:postgresql://localhost:5432/mydb")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Unknown postgres tool");
+    }
+
+    @Test
+    @DisplayName("uses configured default URL when url is omitted or blank")
+    void testDefaultUrlWhenUrlIsMissingOrBlank() throws Exception {
+        when(mockReader.inspectSchema("public"))
+                .thenReturn(
+                        new PostgresModels.SchemaInfo("public", List.of(), List.of(), List.of()));
+
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            assertThat(url).isEqualTo("jdbc:postgresql://localhost:5432/mydb");
+                            return mockReader;
+                        },
+                        key -> null,
+                        "jdbc:postgresql://localhost:5432/mydb",
+                        true);
+
+        handler.execute("inspect_pg_schema", Map.of());
+        handler.execute("inspect_pg_schema", Map.of("url", "   "));
+
+        verify(mockReader, org.mockito.Mockito.times(2)).inspectSchema("public");
+    }
+
+    @Test
+    @DisplayName("explicit URL overrides configured default URL on the same target")
+    void testExplicitUrlOverridesDefault() throws Exception {
+        when(mockReader.inspectSchema("public"))
+                .thenReturn(
+                        new PostgresModels.SchemaInfo("public", List.of(), List.of(), List.of()));
+
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            assertThat(url).isEqualTo("jdbc:postgresql://localhost:5432/otherdb");
+                            return mockReader;
+                        },
+                        key -> null,
+                        "jdbc:postgresql://localhost:5432/mydb",
+                        true);
+
+        handler.execute(
+                "inspect_pg_schema", Map.of("url", "jdbc:postgresql://localhost:5432/otherdb"));
+
+        verify(mockReader).inspectSchema("public");
+    }
+
+    @Test
+    @DisplayName(
+            "url schema includes configured default and makes url optional when defaultUrl is set")
+    @SuppressWarnings("unchecked")
+    void testUrlSchemaIncludesDefaultWhenConfigured() {
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> mockReader,
+                        key -> null,
+                        "jdbc:postgresql://localhost:5432/mydb",
+                        true);
+
+        for (Map<String, Object> definition : handler.toolDefinitions()) {
+            Map<String, Object> schema = (Map<String, Object>) definition.get("inputSchema");
+            Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
+            Map<String, Object> url = (Map<String, Object>) properties.get("url");
+
+            assertThat(url.get("default")).isEqualTo("jdbc:postgresql://localhost:5432/mydb");
+            assertThat((List<String>) schema.get("required")).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("allows same-target URL with env credentials across casing and default port 5432")
+    void testConfiguredCredentialsAllowSameTargetUrl() throws Exception {
+        when(mockReader.inspectSchema("public"))
+                .thenReturn(
+                        new PostgresModels.SchemaInfo("public", List.of(), List.of(), List.of()));
+        Map<String, String> env = Map.of("PGUSER", "admin", "PGPASSWORD", "secret");
+
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            assertThat(url)
+                                    .isEqualTo(
+                                            "jdbc:postgresql://LOCALHOST:5432/otherdb?sslmode=require");
+                            assertThat(user).isEqualTo("admin");
+                            assertThat(pass).isEqualTo("secret");
+                            return mockReader;
+                        },
+                        env::get,
+                        "jdbc:postgresql://localhost/mydb",
+                        true);
+
+        handler.execute(
+                "inspect_pg_schema",
+                Map.of("url", "jdbc:postgresql://LOCALHOST:5432/otherdb?sslmode=require"));
+
+        verify(mockReader).inspectSchema("public");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "jdbc:postgresql://localhost:5433/mydb",
+                "jdbc:postgresql://127.0.0.1:5432/mydb",
+                "jdbc:postgresql://[::1]:5432/mydb"
+            })
+    @DisplayName("rejects cross-target URL when defaultUrl and env credentials are configured")
+    void testConfiguredCredentialsRejectCrossTargetUrl(String crossTargetUrl) {
+        Map<String, String> env = Map.of("PG_USER", "admin", "PG_PASSWORD", "secret");
+        AtomicBoolean factoryInvoked = new AtomicBoolean(false);
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            factoryInvoked.set(true);
+                            return mockReader;
+                        },
+                        env::get,
+                        "jdbc:postgresql://localhost:5432/mydb",
+                        true);
+
+        assertThatThrownBy(
+                        () -> handler.execute("inspect_pg_schema", Map.of("url", crossTargetUrl)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "SSRF Protection: Configured PostgreSQL environment credentials can only be used with the configured --pg target");
+        assertThat(factoryInvoked.get()).isFalse();
+    }
+
+    @Test
+    @DisplayName(
+            "rejects cross-target URL when only one credential is passed and the other falls back to env")
+    void testPartialExplicitCredentialWithEnvRejectedOnCrossTargetUrl() {
+        Map<String, String> env = Map.of("PGPASSWORD", "secret");
+        AtomicBoolean factoryInvoked = new AtomicBoolean(false);
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            factoryInvoked.set(true);
+                            return mockReader;
+                        },
+                        env::get,
+                        "jdbc:postgresql://localhost:5432/mydb",
+                        true);
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "inspect_pg_schema",
+                                        Map.of(
+                                                "url",
+                                                "jdbc:postgresql://localhost:5433/mydb",
+                                                "user",
+                                                "explicit_user")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "SSRF Protection: Configured PostgreSQL environment credentials can only be used with the configured --pg target");
+        assertThat(factoryInvoked.get()).isFalse();
+    }
+
+    @Test
+    @DisplayName("allows cross-target URL when explicit user and password override env credentials")
+    void testExplicitCredentialsAllowedForCrossTargetUrl() throws Exception {
+        when(mockReader.inspectSchema("public"))
+                .thenReturn(
+                        new PostgresModels.SchemaInfo("public", List.of(), List.of(), List.of()));
+        Map<String, String> env = Map.of("PGUSER", "env_user", "PGPASSWORD", "env_secret");
+
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            assertThat(url).isEqualTo("jdbc:postgresql://localhost:5433/otherdb");
+                            assertThat(user).isEqualTo("explicit_user");
+                            assertThat(pass).isEqualTo("explicit_pass");
+                            return mockReader;
+                        },
+                        env::get,
+                        "jdbc:postgresql://localhost:5432/mydb",
+                        true);
+
+        handler.execute(
+                "inspect_pg_schema",
+                Map.of(
+                        "url",
+                        "jdbc:postgresql://localhost:5433/otherdb",
+                        "user",
+                        "explicit_user",
+                        "password",
+                        "explicit_pass"));
+
+        verify(mockReader).inspectSchema("public");
+    }
+
+    @Test
+    @DisplayName(
+            "requireConfiguredUrlForEnvAuth ignores env credentials when defaultUrl is absent and logs once")
+    void testRequireConfiguredUrlOmitsEnvCredentialsWhenDefaultUrlIsMissing() throws Exception {
+        when(mockReader.inspectSchema("public"))
+                .thenReturn(
+                        new PostgresModels.SchemaInfo("public", List.of(), List.of(), List.of()));
+        Map<String, String> env =
+                Map.of(
+                        "PGUSER", "env_user",
+                        "PG_USER", "legacy_user",
+                        "PGPASSWORD", "env_secret",
+                        "PG_PASSWORD", "legacy_secret");
+
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            if ("jdbc:postgresql://localhost:5432/explicit".equals(url)) {
+                                assertThat(user).isEqualTo("arg_user");
+                                assertThat(pass).isEqualTo("arg_pass");
+                            } else {
+                                assertThat(user).isNull();
+                                assertThat(pass).isNull();
+                            }
+                            return mockReader;
+                        },
+                        env::get,
+                        null,
+                        true);
+
+        Logger julLogger = Logger.getLogger(PostgresToolHandler.class.getName());
+        Level previousLevel = julLogger.getLevel();
+        boolean previousUseParentHandlers = julLogger.getUseParentHandlers();
+        List<LogRecord> warnings = new java.util.ArrayList<>();
+        Handler logHandler =
+                new Handler() {
+                    @Override
+                    public void publish(LogRecord record) {
+                        if (record.getLevel().equals(Level.WARNING)) {
+                            warnings.add(record);
+                        }
+                    }
+
+                    @Override
+                    public void flush() {}
+
+                    @Override
+                    public void close() {}
+                };
+        julLogger.setUseParentHandlers(false);
+        julLogger.setLevel(Level.ALL);
+        julLogger.addHandler(logHandler);
+        try {
+            handler.execute(
+                    "inspect_pg_schema", Map.of("url", "jdbc:postgresql://localhost:5432/mydb"));
+            handler.execute(
+                    "inspect_pg_schema",
+                    Map.of(
+                            "url",
+                            "jdbc:postgresql://localhost:5432/explicit",
+                            "user",
+                            "arg_user",
+                            "password",
+                            "arg_pass"));
+        } finally {
+            julLogger.removeHandler(logHandler);
+            julLogger.setLevel(previousLevel);
+            julLogger.setUseParentHandlers(previousUseParentHandlers);
+        }
+
+        assertThat(warnings).hasSize(1);
+        assertThat(warnings.get(0).getMessage()).contains("--pg");
+        verify(mockReader, org.mockito.Mockito.times(2)).inspectSchema("public");
+    }
+
+    @Test
+    @DisplayName("rejects invalid configured defaultUrl before creating reader")
+    void testInvalidDefaultUrlIsRejected() {
+        AtomicBoolean factoryInvoked = new AtomicBoolean(false);
+        PostgresToolHandler handler =
+                new PostgresToolHandler(
+                        (url, user, pass) -> {
+                            factoryInvoked.set(true);
+                            return mockReader;
+                        },
+                        key -> null,
+                        "http://not-jdbc.com",
+                        true);
+
+        assertThatThrownBy(() -> handler.execute("inspect_pg_schema", Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("must start with jdbc:postgresql://");
+        assertThat(factoryInvoked.get()).isFalse();
     }
 }

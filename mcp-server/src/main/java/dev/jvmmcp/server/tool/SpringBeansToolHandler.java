@@ -10,6 +10,7 @@ import dev.jvmmcp.core.model.SpringContextBeans;
 import dev.jvmmcp.core.spring.GlobMatcher;
 import dev.jvmmcp.core.spring.SpringBeansClient;
 import dev.jvmmcp.core.util.SimpleJson;
+import java.lang.System.Logger;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -25,6 +26,7 @@ public class SpringBeansToolHandler implements ToolHandler {
         JmxConnectionManager connect(VirtualMachine vm, long pid) throws Exception;
     }
 
+    private static final Logger LOGGER = System.getLogger(SpringBeansToolHandler.class.getName());
     private static final int DEFAULT_BEAN_LIMIT = 200;
     private static final int MAX_BEAN_LIMIT = 2000;
     private static final int TOP_PACKAGE_LIMIT = 10;
@@ -33,6 +35,7 @@ public class SpringBeansToolHandler implements ToolHandler {
     private final SpringBeansClient beansClient;
     private final JmxConnector jmxConnector;
     private final Integer defaultPid;
+    private final boolean restrictToDefaultPid;
 
     public SpringBeansToolHandler() {
         this(new JvmAttachService());
@@ -43,31 +46,46 @@ public class SpringBeansToolHandler implements ToolHandler {
     }
 
     public SpringBeansToolHandler(JvmAttachService attachService, SpringBeansClient beansClient) {
-        this(attachService, beansClient, defaultJmxConnector(), null);
+        this(attachService, beansClient, defaultJmxConnector(), null, false);
     }
 
     public SpringBeansToolHandler(
             JvmAttachService attachService,
             SpringBeansClient beansClient,
             JmxConnector jmxConnector) {
-        this(attachService, beansClient, jmxConnector, null);
+        this(attachService, beansClient, jmxConnector, null, false);
     }
 
-    private SpringBeansToolHandler(
+    SpringBeansToolHandler(
             JvmAttachService attachService,
             SpringBeansClient beansClient,
             JmxConnector jmxConnector,
-            Integer defaultPid) {
+            Integer defaultPid,
+            boolean restrictToDefaultPid) {
+        if (restrictToDefaultPid && defaultPid == null) {
+            throw new IllegalArgumentException(
+                    "restrictToDefaultPid requires a non-null defaultPid");
+        }
         this.attachService = attachService;
         this.beansClient = beansClient;
         this.jmxConnector = jmxConnector;
         this.defaultPid = defaultPid;
+        this.restrictToDefaultPid = restrictToDefaultPid;
     }
 
     public static SpringBeansToolHandler withDefaultPid(
             JvmAttachService attachService, Integer defaultPid) {
+        return withDefaultPid(attachService, defaultPid, false);
+    }
+
+    public static SpringBeansToolHandler withDefaultPid(
+            JvmAttachService attachService, Integer defaultPid, boolean restrictToDefaultPid) {
         return new SpringBeansToolHandler(
-                attachService, new SpringBeansClient(), defaultJmxConnector(), defaultPid);
+                attachService,
+                new SpringBeansClient(),
+                defaultJmxConnector(),
+                defaultPid,
+                restrictToDefaultPid);
     }
 
     private static JmxConnector defaultJmxConnector() {
@@ -78,38 +96,15 @@ public class SpringBeansToolHandler implements ToolHandler {
     }
 
     private Map<String, Object> pidSchema() {
-        Map<String, Object> schema =
-                new LinkedHashMap<>(
-                        Map.of(
-                                "type",
-                                "integer",
-                                "minimum",
-                                1,
-                                "maximum",
-                                Long.MAX_VALUE,
-                                "description",
-                                "Target JVM Process ID"));
-        if (defaultPid != null) {
-            schema.put("default", defaultPid);
-        }
-        return schema;
+        return ToolArgs.pidSchema(defaultPid);
     }
 
     private List<String> requiredPidArguments() {
-        return defaultPid == null ? List.of("pid") : List.of();
+        return ToolArgs.requiredPidArguments(defaultPid);
     }
 
     private long resolvePid(Map<String, Object> args) {
-        if (args != null && args.get("pid") != null) {
-            return ToolArgs.getPositiveLongArg(args, "pid", true);
-        }
-
-        if (defaultPid != null) {
-            return ToolArgs.getPositiveLongArg(
-                    Map.<String, Object>of("pid", defaultPid), "pid", true);
-        }
-
-        return ToolArgs.getPositiveLongArg(args, "pid", true);
+        return ToolArgs.resolvePid(args, defaultPid, restrictToDefaultPid);
     }
 
     @Override
@@ -280,6 +275,8 @@ public class SpringBeansToolHandler implements ToolHandler {
             } catch (IllegalArgumentException e) {
                 throw e;
             } catch (Exception e) {
+                LOGGER.log(
+                        Logger.Level.DEBUG, "Spring beans JMX inspection failed for PID " + pid, e);
                 return discoveryErrorResult(
                         "JMX connection failed (" + e.getClass().getSimpleName() + ")");
             }
@@ -327,7 +324,8 @@ public class SpringBeansToolHandler implements ToolHandler {
             if (vm != null && !jmxManagerOwnsVm[0]) {
                 try {
                     attachService.detach(vm);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    LOGGER.log(Logger.Level.DEBUG, "Failed to detach target JVM for PID " + pid, e);
                 }
             }
         }

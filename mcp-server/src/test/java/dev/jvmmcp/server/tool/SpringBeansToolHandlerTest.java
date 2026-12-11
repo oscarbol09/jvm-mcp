@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -872,5 +873,59 @@ class SpringBeansToolHandlerTest {
         assertThatThrownBy(() -> handler.execute("list_spring_beans", args))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("pid");
+    }
+
+    @Test
+    @DisplayName(
+            "restrictToDefaultPid rejects different target PID on list_spring_beans and get_bean_detail")
+    void testRestrictPidRejectsOtherPids() {
+        SpringBeansToolHandler handler =
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123, true);
+
+        assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of("pid", 456)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Target PID 456 is not permitted; server is restricted to PID 123");
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "get_bean_detail",
+                                        Map.of("pid", 456, "beanName", "orderService")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Target PID 456 is not permitted; server is restricted to PID 123");
+
+        verify(mockAttachService, never()).attach(org.mockito.Mockito.anyString());
+    }
+
+    @Test
+    @DisplayName("restrictToDefaultPid permits omitted PID and matching explicit PID")
+    void testRestrictPidAllowsDefaultAndMatchingPid() {
+        when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
+
+        SpringBeansToolHandler handler =
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123, true);
+
+        assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PID 123 was not found");
+
+        assertThatThrownBy(
+                        () ->
+                                handler.execute(
+                                        "get_bean_detail",
+                                        Map.of("pid", 123, "beanName", "orderService")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PID 123 was not found");
+
+        verify(mockAttachService, org.mockito.Mockito.times(2)).attach("123");
+    }
+
+    @Test
+    @DisplayName("withDefaultPid rejects restrictToDefaultPid when defaultPid is null")
+    void testRestrictPidRequiresDefaultPid() {
+        assertThatThrownBy(
+                        () -> SpringBeansToolHandler.withDefaultPid(mockAttachService, null, true))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("defaultPid");
     }
 }
