@@ -170,6 +170,38 @@ class ActuatorProbeTest {
     }
 
     @Test
+    @DisplayName("probe reports the matched path (/beans), not a hardcoded /actuator/beans (#279)")
+    void shouldReportMatchedPathWhenBeansServedAtRoot() throws Exception {
+        // management.endpoints.web.base-path=/ serves beans at /beans while /actuator/beans 404s.
+        // Regression for #279: ProbeResult.url() must point at the path that actually responded,
+        // otherwise a caller reusing the URL re-requests /actuator/beans and gets a 404.
+        server.createContext(
+                "/beans",
+                exchange -> {
+                    byte[] body = BEANS_PAYLOAD.getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, body.length);
+                    try (java.io.OutputStream os = exchange.getResponseBody()) {
+                        os.write(body);
+                    }
+                });
+        server.start();
+
+        Properties sysProps = new Properties();
+        sysProps.setProperty("management.server.port", String.valueOf(port));
+
+        when(virtualMachine.getSystemProperties()).thenReturn(sysProps);
+        when(virtualMachine.getAgentProperties()).thenReturn(new Properties());
+
+        ActuatorProbe probe = new ActuatorProbe();
+        Optional<ActuatorProbe.ProbeResult> result = probe.probe(virtualMachine);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().url()).isEqualTo("http://127.0.0.1:" + port + "/beans");
+        assertThat(result.get().url()).doesNotContain("/actuator/beans");
+        assertThat(result.get().rawJson()).isEqualTo(BEANS_PAYLOAD);
+    }
+
+    @Test
     @DisplayName("probe finds a port given only as a --server.port argument in sun.java.command")
     void shouldProbePortFromCommandLineArgument() throws Exception {
         server.createContext(
