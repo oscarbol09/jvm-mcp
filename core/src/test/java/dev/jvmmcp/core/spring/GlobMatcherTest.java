@@ -29,11 +29,32 @@ class GlobMatcherTest {
         "ServiceA, Service?, true",
         "ServiceAB, Service?, false",
         "com.example(v1)[core], com.example(*)[*], true",
-        "test+item$price^val{1}|2\\3, *+item$price^*, true"
+        "test+item$price^val{1}|2\\3, *+item$price^*, true",
+        "CAFÉ, *café*, true",
+        "café, *CAFÉ*, true",
+        "ÜberService, *über*, true",
+        "ÜBERSERVICE, *überservice, true",
+        "cafe, *café*, false"
     })
     @DisplayName("GlobMatcher should match patterns case-insensitively with glob wildcards")
     void shouldMatchGlobPatterns(String text, String pattern, boolean expected) {
         assertThat(GlobMatcher.matches(text, pattern)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest(name = "Unicode glob ''{1}'' matches ''{0}'' -> {2}")
+    @CsvSource({
+        "CAFÉ, *café*, true",
+        "ÜberService, *über*, true",
+        "naïveResolver, *NAÏVE*, true",
+        "souffléMaker, *SOUFFLÉ*, true",
+        "cafe, *café*, false"
+    })
+    @DisplayName("Case-insensitive matching is Unicode-aware on both the walk and the regex paths")
+    void shouldMatchUnicodeCaseInsensitively(String text, String pattern, boolean expected) {
+        // matches() uses the two-pointer walk; compileGlob() is the mirrored regex. Both must
+        // agree.
+        assertThat(GlobMatcher.matches(text, pattern)).isEqualTo(expected);
+        assertThat(GlobMatcher.compileGlob(pattern).matcher(text).matches()).isEqualTo(expected);
     }
 
     @ParameterizedTest
