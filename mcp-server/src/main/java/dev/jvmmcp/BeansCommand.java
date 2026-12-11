@@ -166,6 +166,8 @@ public class BeansCommand implements Callable<Integer> {
                         attachService.detach(vm);
                     }
                 }
+            } catch (LinkageError e) {
+                return AttachApiErrors.reportUnavailable(e);
             } catch (Exception e) {
                 System.err.println("[jvm-mcp] Error inspecting Spring beans: " + e.getMessage());
                 return 1;

@@ -35,7 +35,15 @@ public class ListCommand implements Callable<Integer> {
 
     @Override
     public Integer call() {
-        List<JvmProcess> jvms = service.listJvms();
+        List<JvmProcess> jvms;
+        try {
+            jvms = service.listJvms();
+        } catch (LinkageError e) {
+            return AttachApiErrors.reportUnavailable(e);
+        } catch (Exception e) {
+            System.err.println("[jvm-mcp] Error listing JVM processes: " + e.getMessage());
+            return 1;
+        }
 
         if (attachableOnly) {
             jvms = jvms.stream().filter(JvmProcess::isAttachable).toList();

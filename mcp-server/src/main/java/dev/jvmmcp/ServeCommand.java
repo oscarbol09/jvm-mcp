@@ -91,7 +91,12 @@ public class ServeCommand implements Callable<Integer> {
         }
 
         if (targetPid != null) {
-            AttachResult result = attachService.attach(String.valueOf(targetPid));
+            AttachResult result;
+            try {
+                result = attachService.attach(String.valueOf(targetPid));
+            } catch (LinkageError e) {
+                return AttachApiErrors.reportUnavailable(e);
+            }
 
             if (!result.isSuccessful()) {
                 System.err.println(

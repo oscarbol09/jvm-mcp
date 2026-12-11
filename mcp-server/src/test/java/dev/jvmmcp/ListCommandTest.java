@@ -266,4 +266,47 @@ class ListCommandTest {
             System.setOut(originalOut);
         }
     }
+
+    @Test
+    @DisplayName("list command reports a missing jdk.attach module instead of crashing")
+    void shouldReportMissingAttachModule() {
+        when(mockAttachService.listJvms())
+                .thenThrow(new NoClassDefFoundError("com/sun/tools/attach/VirtualMachine"));
+        ListCommand command = new ListCommand(mockAttachService);
+
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+            Integer exitCode = command.call();
+
+            assertThat(exitCode).isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("JVM Attach API unavailable (jdk.attach module missing)")
+                    .contains("com/sun/tools/attach/VirtualMachine");
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @Test
+    @DisplayName("list command reports an Attach API failure instead of crashing")
+    void shouldReportListFailure() {
+        when(mockAttachService.listJvms())
+                .thenThrow(new IllegalStateException("attach provider failed"));
+        ListCommand command = new ListCommand(mockAttachService);
+
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+            Integer exitCode = command.call();
+
+            assertThat(exitCode).isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("Error listing JVM processes: attach provider failed");
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
 }
