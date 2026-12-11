@@ -174,6 +174,8 @@ public class ThreadsCommand implements Callable<Integer> {
                     }
                 }
             }
+        } catch (LinkageError e) {
+            return AttachApiErrors.reportUnavailable(e);
         } catch (Exception e) {
             System.err.println("[jvm-mcp] Error querying thread metrics: " + e.getMessage());
             return 1;

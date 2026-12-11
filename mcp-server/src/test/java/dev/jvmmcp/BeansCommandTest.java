@@ -658,4 +658,27 @@ class BeansCommandTest {
         int exitCode = cmd.call();
         assertThat(exitCode).isZero();
     }
+
+    @Test
+    @DisplayName("beans command reports a missing jdk.attach module instead of crashing")
+    void shouldReportMissingAttachModule() {
+        when(mockAttachService.attach("4242"))
+                .thenThrow(new NoClassDefFoundError("com/sun/tools/attach/VirtualMachine"));
+        BeansCommand command = new BeansCommand(mockAttachService, key -> null);
+        command.pid = 4242L;
+
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+            Integer exitCode = command.call();
+
+            assertThat(exitCode).isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("JVM Attach API unavailable (jdk.attach module missing)")
+                    .contains("com/sun/tools/attach/VirtualMachine");
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
 }

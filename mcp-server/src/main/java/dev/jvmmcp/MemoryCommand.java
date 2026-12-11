@@ -263,6 +263,8 @@ public class MemoryCommand implements Callable<Integer> {
                 }
             }
 
+        } catch (LinkageError e) {
+            return AttachApiErrors.reportUnavailable(e);
         } catch (Exception e) {
             System.err.println("[jvm-mcp] Error querying memory metrics: " + e.getMessage());
             return 1;
