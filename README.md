@@ -232,12 +232,12 @@ Add `jvm-mcp` to your `claude_desktop_config.json`:
 *(If running from the repository fat JAR directly: `"command": "java", "args": ["-jar", "/path/to/jvm-mcp-server-1.2.0.jar", "serve"]`)*
 
 > [!TIP]
-> **Single-Target Mode (`--attach` and `--actuator`)**: If your AI pair-programming workflow focuses on a specific local application or service, pass defaults directly in `args`:
+> **Single-Target Mode (`--attach`, `--restrict-pid`, `--actuator`, `--pg`)**: If your AI pair-programming workflow focuses on a specific local application or service, pass defaults directly in `args`:
 > ```json
-> "args": ["serve", "--attach", "45231"]
+> "args": ["serve", "--attach", "45231", "--restrict-pid"]
 > ```
-> or `"args": ["serve", "--actuator", "http://localhost:8080"]`.
-> When configured, the server marks `pid` and `url` as optional in tool schemas, so AI assistants can call tools without needing to pass or ask for target parameters every time. Explicit arguments in tool calls continue to take precedence. Environment credentials (`ACTUATOR_USER`, `ACTUATOR_PASSWORD`, `ACTUATOR_TOKEN`) in `serve` are bound strictly to the origin configured via `--actuator` and are omitted otherwise.
+> or `"args": ["serve", "--actuator", "http://localhost:8080", "--pg", "jdbc:postgresql://localhost:5432/mydb"]`.
+> When configured, the server marks `pid` and `url` as optional in tool schemas, so AI assistants can call tools without needing to pass or ask for target parameters every time. Explicit arguments in tool calls continue to take precedence unless `--restrict-pid` is enabled (which rejects any PID other than `--attach` and filters `list_jvms`). Environment credentials (`ACTUATOR_USER`, `ACTUATOR_PASSWORD`, `ACTUATOR_TOKEN`) in `serve` are bound strictly to the origin configured via `--actuator`, and PostgreSQL environment credentials (`PGUSER`, `PG_USER`, `PGPASSWORD`, `PG_PASSWORD`) are bound strictly to the target configured via `--pg`; both are omitted otherwise.
 
 ### Cursor / Windsurf
 
@@ -277,8 +277,8 @@ jvm-mcp pg --url "jdbc:postgresql://localhost:5432/mydb" --action missing-indexe
 # Query Spring Boot Actuator endpoints (loopback-only target)
 jvm-mcp actuator --url "http://localhost:8080" metrics
 
-# Run MCP stdio server with optional defaults (making pid or url optional in tool schemas)
-jvm-mcp serve [--attach <pid>] [--actuator <url>]
+# Run MCP stdio server with optional defaults and strict target bindings
+jvm-mcp serve [--attach <pid>] [--restrict-pid] [--actuator <url>] [--pg <url>]
 ```
 
 The memory pressure summary reports heap and Metaspace/Class Space utilization
