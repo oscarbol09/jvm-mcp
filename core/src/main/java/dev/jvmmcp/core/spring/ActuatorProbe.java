@@ -136,7 +136,7 @@ public class ActuatorProbe {
             if (hit.isPresent()) {
                 return Optional.of(
                         new ProbeResult(
-                                hit.get().scheme() + "://127.0.0.1:" + port + "/actuator/beans",
+                                hit.get().scheme() + "://127.0.0.1:" + port + hit.get().path(),
                                 hit.get().body()));
             }
         }
@@ -182,7 +182,7 @@ public class ActuatorProbe {
                     if (response.statusCode() == 200
                             && response.body() != null
                             && response.body().contains("beans")) {
-                        return Optional.of(new ProbeHit(scheme, response.body()));
+                        return Optional.of(new ProbeHit(scheme, path, response.body()));
                     }
                 } catch (ConnectException e) {
                     return Optional.empty();
@@ -398,5 +398,5 @@ public class ActuatorProbe {
 
     private record CandidatePort(boolean preferHttps, boolean explicit) {}
 
-    private record ProbeHit(String scheme, String body) {}
+    private record ProbeHit(String scheme, String path, String body) {}
 }
