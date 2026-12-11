@@ -162,7 +162,8 @@ public class ActuatorProbe {
                     HttpRequest request =
                             newRequest(url, Duration.ofMillis(1500), sendAuth).GET().build();
                     HttpResponse<String> response =
-                            httpClient.send(
+                            HttpPayloadHandlers.sendWithDeadline(
+                                    httpClient,
                                     request,
                                     HttpPayloadHandlers.limitingStringHandler(MAX_PAYLOAD_SIZE));
 
@@ -173,7 +174,8 @@ public class ActuatorProbe {
                         HttpRequest authRequest =
                                 newRequest(url, Duration.ofMillis(1500), true).GET().build();
                         response =
-                                httpClient.send(
+                                HttpPayloadHandlers.sendWithDeadline(
+                                        httpClient,
                                         authRequest,
                                         HttpPayloadHandlers.limitingStringHandler(
                                                 MAX_PAYLOAD_SIZE));
@@ -215,7 +217,8 @@ public class ActuatorProbe {
             HttpRequest request = newRequest(targetUrl, Duration.ofSeconds(3), true).GET().build();
             try {
                 HttpResponse<String> response =
-                        httpClient.send(
+                        HttpPayloadHandlers.sendWithDeadline(
+                                httpClient,
                                 request,
                                 HttpPayloadHandlers.limitingStringHandler(MAX_PAYLOAD_SIZE));
 
