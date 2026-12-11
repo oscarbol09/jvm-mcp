@@ -213,6 +213,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout Source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -292,6 +294,30 @@ jobs:
             echo "Error: Scoop manifest still contains REPLACE_WITH_ placeholders" >&2
             exit 1
           fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Generate CycloneDX SBOM
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          ./mvnw org.cyclonedx:cyclonedx-maven-plugin:2.9.2:makeAggregateBom -B -DoutputFormat=json -DoutputName=bom -DincludeCompileScope=true -DincludeRuntimeScope=true -DincludeProvidedScope=false -DincludeTestScope=false
+          SBOM_FILE="jvm-mcp-${VERSION}-sbom.cdx.json"
+          cp target/bom.json "artifacts/${SBOM_FILE}"
+          (cd artifacts && sha256sum "${SBOM_FILE}" >> checksums.txt)
+
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: 'artifacts/checksums.txt'
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
