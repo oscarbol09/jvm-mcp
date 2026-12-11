@@ -5,14 +5,13 @@ import com.zaxxer.hikari.HikariDataSource;
 import dev.jvmmcp.core.pg.PostgresModels.*;
 import dev.jvmmcp.core.util.SensitiveDataRedactor;
 import java.lang.System.Logger;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -36,75 +35,84 @@ public class PostgresSchemaReader implements AutoCloseable {
     private static final int MAX_CACHED_POOLS = 5;
     private static final int QUERY_TIMEOUT_SECONDS = 10;
 
-    // pgjdbc connection properties that load arbitrary classes, read local files, or override the
-    // connection (its host, port or database, or a local service file). Matched against the
-    // lower-cased parameter key.
-    private static final Set<String> DANGEROUS_PARAMETERS =
-            Set.of(
-                    "allowencodingchanges",
-                    "authenticationpluginclassname",
-                    "classloaderstrategy",
-                    "dbname",
-                    "gsslib",
-                    "host",
-                    "jaasapplicationname",
-                    "jaaslogin",
-                    "kerberosservername",
-                    "loggerfile",
-                    "loggerlevel",
-                    "options",
-                    "pgdbname",
-                    "pghost",
-                    "pgport",
-                    "port",
-                    "service",
-                    "socketfactory",
-                    "socketfactoryarg",
-                    "sslcert",
-                    "sslfactory",
-                    "sslfactoryarg",
-                    "sslhostnameverifier",
-                    "sslkey",
-                    "sslpassword",
-                    "sslpasswordcallback",
-                    "sslrootcert",
-                    "sspiserviceclass",
-                    "usespnego",
-                    "xmlfactoryfactory");
-
-    // LRU Cache for DataSources to prevent connection leaks across different databases
-    private static final Map<String, HikariDataSource> DATA_SOURCES =
-            new LinkedHashMap<>(16, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, HikariDataSource> eldest) {
-                    if (size() > MAX_CACHED_POOLS) {
-                        try {
-                            eldest.getValue().close();
-                        } catch (Exception ignored) {
-                        }
-                        return true;
-                    }
-                    return false;
-                }
-            };
+    // The cache and all pool lifecycle state are guarded by DATA_SOURCES. Eviction removes a
+    // pool from reuse, but active operations retain it until their JDBC resources have closed.
+    private static final Map<String, PoolEntry> DATA_SOURCES = new LinkedHashMap<>(16, 0.75f, true);
+    private static final Set<PoolEntry> RETIRED_POOLS = new HashSet<>();
+    private static boolean shuttingDown;
 
     static {
-        Runtime.getRuntime()
-                .addShutdownHook(
-                        new Thread(
-                                () -> {
-                                    synchronized (DATA_SOURCES) {
-                                        DATA_SOURCES
-                                                .values()
-                                                .forEach(
-                                                        ds -> {
-                                                            try {
-                                                                ds.close();
-                                                            } catch (Exception ignored) {
-                                                            }
-                                                        });
-                                    }
-                                }));
+        Runtime.getRuntime().addShutdownHook(new Thread(PostgresSchemaReader::closeDataSources));
+    }
+
+    private static void closeDataSources() {
+        List<PoolEntry> pools = new ArrayList<>();
+        synchronized (DATA_SOURCES) {
+            shuttingDown = true;
+            Set<PoolEntry> livePools = new HashSet<>(DATA_SOURCES.values());
+            livePools.addAll(RETIRED_POOLS);
+            for (PoolEntry pool : livePools) {
+                if (!pool.closeStarted) {
+                    pool.closeStarted = true;
+                    pools.add(pool);
+                }
+            }
+            DATA_SOURCES.clear();
+            RETIRED_POOLS.clear();
+        }
+        pools.forEach(PostgresSchemaReader::closePool);
+    }
+
+    private static void closePool(PoolEntry pool) {
+        try {
+            pool.dataSource.close();
+        } catch (Exception e) {
+            // Driver exception messages may contain connection URLs or credentials.
+            LOGGER.log(
+                    Logger.Level.DEBUG,
+                    "Failed to close PostgreSQL pool ({0})",
+                    e.getClass().getName());
+        }
+    }
+
+    private static final class PoolEntry {
+        private final HikariDataSource dataSource;
+        private int activeCalls;
+        private boolean retired;
+        private boolean closeStarted;
+
+        private PoolEntry(HikariDataSource dataSource) {
+            this.dataSource = dataSource;
+        }
+    }
+
+    private static final class PoolLease implements AutoCloseable {
+        private final PoolEntry pool;
+        private boolean released;
+
+        private PoolLease(PoolEntry pool) {
+            this.pool = pool;
+        }
+
+        private Connection getConnection() throws SQLException {
+            return pool.dataSource.getConnection();
+        }
+
+        @Override
+        public void close() {
+            boolean closePool = false;
+            synchronized (DATA_SOURCES) {
+                if (released) return;
+                released = true;
+                pool.activeCalls--;
+                if (pool.retired && pool.activeCalls == 0 && !pool.closeStarted) {
+                    pool.closeStarted = true;
+                    RETIRED_POOLS.remove(pool);
+                    closePool = true;
+                }
+            }
+            if (closePool) closePool(pool);
+        }
     }
 
     private final String jdbcUrl;
@@ -120,127 +128,7 @@ public class PostgresSchemaReader implements AutoCloseable {
     }
 
     public static void validateJdbcUrl(String jdbcUrl) {
-        if (jdbcUrl == null || !jdbcUrl.startsWith("jdbc:postgresql://")) {
-            throw new IllegalArgumentException(
-                    "Invalid PostgreSQL JDBC URL: must start with jdbc:postgresql://");
-        }
-
-        // Multi-host SSRF is enforced on the parsed authority below (rawAuthority check).
-        // A naive comma check on the whole URL string is intentionally NOT done here because
-        // commas are legal inside query parameter values (e.g. ?currentSchema=tenant,public)
-        // and would otherwise reject valid single-host URLs.
-
-        String uriStr = jdbcUrl.substring(5); // strip "jdbc:"
-        java.net.URI uri;
-        try {
-            uri = java.net.URI.create(uriStr);
-        } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Malformed PostgreSQL JDBC URL: " + e.getMessage(), e);
-        }
-
-        // pgjdbc does not treat '#' as a fragment delimiter, so anything after it is still read
-        // as connection parameters while URI.getRawQuery() ignores it.
-        if (uri.getRawFragment() != null) {
-            throw new IllegalArgumentException(
-                    "Security Protection: JDBC URL fragments ('#') are prohibited");
-        }
-
-        if (uri.getUserInfo() != null) {
-            throw new IllegalArgumentException(
-                    "SSRF Protection: Embedded userinfo in JDBC URL is prohibited");
-        }
-
-        String rawAuthority = uri.getRawAuthority();
-        if (rawAuthority != null && rawAuthority.contains(",")) {
-            throw new IllegalArgumentException(
-                    "SSRF Protection: Multi-host JDBC URLs are prohibited");
-        }
-
-        String host = uri.getHost();
-        if (host == null || host.isBlank()) {
-            throw new IllegalArgumentException("SSRF Protection: Missing host in JDBC URL");
-        }
-        String cleanHost =
-                host.startsWith("[") && host.endsWith("]")
-                        ? host.substring(1, host.length() - 1)
-                        : host;
-        boolean isLiteralLoopback =
-                cleanHost.equalsIgnoreCase("localhost")
-                        || cleanHost.equals("127.0.0.1")
-                        || cleanHost.equals("::1")
-                        || cleanHost.equals("0:0:0:0:0:0:0:1");
-
-        if (!isLiteralLoopback) {
-            throw new IllegalArgumentException(
-                    "SSRF Protection: JDBC URL host must target localhost or loopback (got: "
-                            + host
-                            + ")");
-        }
-
-        try {
-            java.net.InetAddress[] addresses = java.net.InetAddress.getAllByName(cleanHost);
-            for (java.net.InetAddress addr : addresses) {
-                if (!addr.isLoopbackAddress()) {
-                    throw new IllegalArgumentException(
-                            "SSRF Protection: Resolved address "
-                                    + addr.getHostAddress()
-                                    + " for host '"
-                                    + host
-                                    + "' is not a loopback address");
-                }
-            }
-        } catch (java.net.UnknownHostException e) {
-            throw new IllegalArgumentException(
-                    "SSRF Protection: Unable to resolve host '" + host + "': " + e.getMessage(), e);
-        }
-
-        String blockedParameter = findBlockedParameter(uri.getRawQuery());
-        if (blockedParameter != null) {
-            throw new IllegalArgumentException(
-                    "Security Protection: Dangerous JDBC connection parameter detected: "
-                            + blockedParameter);
-        }
-    }
-
-    /**
-     * Returns the name of the first query parameter that allows arbitrary code execution, reads
-     * local files, or rewrites the connection, or {@code null} when every parameter is acceptable.
-     *
-     * <p>Parameters are matched by key rather than by substring, so a blocked word inside an
-     * unrelated value is not a false positive, and a value is never echoed back: a URL carrying
-     * {@code password=...} next to a blocked parameter must not leak that password into the
-     * exception message.
-     */
-    private static String findBlockedParameter(String rawQuery) {
-        if (rawQuery == null || rawQuery.isBlank()) {
-            return null;
-        }
-        for (String pair : rawQuery.split("&", -1)) {
-            if (pair.isEmpty()) {
-                continue;
-            }
-            int separator = pair.indexOf('=');
-            String rawName = separator < 0 ? pair : pair.substring(0, separator);
-            String rawValue = separator < 0 ? "" : pair.substring(separator + 1);
-            // Locale.ROOT: with a Turkish default locale "FILE".toLowerCase() yields a dotless
-            // i, which would slip "LOGGERFILE" past the denylist.
-            String name = decodeParameter(rawName).toLowerCase(Locale.ROOT).trim();
-            if (DANGEROUS_PARAMETERS.contains(name)) {
-                return name;
-            }
-            if ("sslmode".equals(name)
-                    && "disable"
-                            .equals(decodeParameter(rawValue).toLowerCase(Locale.ROOT).trim())) {
-                return name;
-            }
-        }
-        return null;
-    }
-
-    private static String decodeParameter(String value) {
-        // The URI was already parsed, so every percent escape here is well-formed.
-        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+        PostgresJdbcUrlValidator.validate(jdbcUrl);
     }
 
     public static String validateSchemaName(String schemaName) {
@@ -318,13 +206,15 @@ public class PostgresSchemaReader implements AutoCloseable {
         future.cancel(true);
     }
 
-    private Connection getConnection() throws SQLException {
+    private PoolLease acquirePool() throws SQLException {
         String cacheKey = buildCacheKey(jdbcUrl, username, password);
 
-        HikariDataSource ds;
+        PoolEntry pool;
+        PoolEntry idleEviction = null;
         synchronized (DATA_SOURCES) {
-            ds = DATA_SOURCES.get(cacheKey);
-            if (ds == null) {
+            if (shuttingDown) throw new SQLException("PostgreSQL pool cache is shutting down");
+            pool = DATA_SOURCES.get(cacheKey);
+            if (pool == null) {
                 HikariConfig config = new HikariConfig();
                 config.setJdbcUrl(jdbcUrl);
                 if (username != null && !username.isBlank()) {
@@ -338,18 +228,34 @@ public class PostgresSchemaReader implements AutoCloseable {
                 config.setIdleTimeout(600000);
                 config.setReadOnly(
                         true); // Optimization: Schema introspection is strictly read-only
+                config.addDataSourceProperty("readOnlyMode", "always");
 
-                ds = new HikariDataSource(config);
-                DATA_SOURCES.put(cacheKey, ds);
+                pool = new PoolEntry(new HikariDataSource(config));
+                DATA_SOURCES.put(cacheKey, pool);
+                if (DATA_SOURCES.size() > MAX_CACHED_POOLS) {
+                    var eldest = DATA_SOURCES.entrySet().iterator();
+                    PoolEntry evicted = eldest.next().getValue();
+                    eldest.remove();
+                    evicted.retired = true;
+                    if (evicted.activeCalls == 0) {
+                        evicted.closeStarted = true;
+                        idleEviction = evicted;
+                    } else {
+                        RETIRED_POOLS.add(evicted);
+                    }
+                }
             }
+            pool.activeCalls++;
         }
 
-        return ds.getConnection();
+        if (idleEviction != null) closePool(idleEviction);
+        return new PoolLease(pool);
     }
 
     public SchemaInfo inspectSchema(String schemaName) throws SQLException {
         String safeSchema = validateSchemaName(schemaName);
-        try (Connection conn = getConnection()) {
+        try (PoolLease pool = acquirePool();
+                Connection conn = pool.getConnection()) {
             List<TableInfo> tables = getTables(conn, safeSchema);
             List<IndexInfo> indexes = getIndexes(conn, safeSchema);
             List<ForeignKeyInfo> fks = getForeignKeys(conn, safeSchema);
@@ -573,7 +479,8 @@ public class PostgresSchemaReader implements AutoCloseable {
                 seq_tup_read DESC
             LIMIT 20
             """;
-        try (Connection conn = getConnection();
+        try (PoolLease pool = acquirePool();
+                Connection conn = pool.getConnection();
                 PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
             ps.setString(1, safeSchema);
@@ -611,7 +518,8 @@ public class PostgresSchemaReader implements AutoCloseable {
     public SlowQueryAnalysis findSlowQueries(int limit) throws SQLException {
         int effectiveLimit = slowQueryLimit(limit);
         String extensionSchema = null;
-        try (Connection conn = getConnection()) {
+        try (PoolLease pool = acquirePool();
+                Connection conn = pool.getConnection()) {
             try (Statement stmt = conn.createStatement()) {
                 stmt.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
                 extensionSchema =

@@ -25,7 +25,7 @@ public final class GlobMatcher {
      * alternating wildcards and literals, and {@code Matcher.matches()} cannot be interrupted. The
      * two-pointer walk below is O(text x pattern) and mirrors the regex that {@link
      * #compileGlob(String)} builds: {@code *} and {@code ?} consume any character including line
-     * terminators, and letters compare case-insensitively in ASCII only.
+     * terminators, and letters compare case-insensitively with full Unicode case folding.
      */
     private static boolean globMatches(String text, String glob) {
         int[] t = text.codePoints().toArray();
@@ -38,7 +38,7 @@ public final class GlobMatcher {
             if (gi < g.length && g[gi] == '*') {
                 star = gi++;
                 mark = ti;
-            } else if (gi < g.length && (g[gi] == '?' || sameAsciiIgnoreCase(g[gi], t[ti]))) {
+            } else if (gi < g.length && (g[gi] == '?' || sameIgnoreCase(g[gi], t[ti]))) {
                 gi++;
                 ti++;
             } else if (star >= 0) {
@@ -54,9 +54,16 @@ public final class GlobMatcher {
         return gi == g.length;
     }
 
-    private static boolean sameAsciiIgnoreCase(int a, int b) {
+    /**
+     * Unicode-aware case-insensitive code-point comparison that mirrors {@link
+     * Pattern#CASE_INSENSITIVE} combined with {@link Pattern#UNICODE_CASE}: compare directly, then
+     * by folded lower case, then by folded upper case so accented and non-ASCII letters match (for
+     * example {@code é}/{@code É}, {@code ü}/{@code Ü}).
+     */
+    private static boolean sameIgnoreCase(int a, int b) {
         return a == b
-                || (a < 128 && b < 128 && Character.toLowerCase(a) == Character.toLowerCase(b));
+                || Character.toLowerCase(a) == Character.toLowerCase(b)
+                || Character.toUpperCase(a) == Character.toUpperCase(b);
     }
 
     /** Rejects a glob that is too long to be a sensible filter. */
@@ -93,6 +100,7 @@ public final class GlobMatcher {
             }
         }
         regex.append("$");
-        return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+        return Pattern.compile(
+                regex.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.DOTALL);
     }
 }

@@ -2,6 +2,8 @@ package dev.jvmmcp;
 
 import dev.jvmmcp.core.attach.AttachResult;
 import dev.jvmmcp.core.attach.JvmAttachService;
+import dev.jvmmcp.core.pg.PostgresSchemaReader;
+import dev.jvmmcp.core.spring.ActuatorClient;
 import dev.jvmmcp.server.protocol.McpDispatcher;
 import dev.jvmmcp.server.tool.ActuatorToolHandler;
 import dev.jvmmcp.server.tool.JvmDiagnosticToolHandler;
@@ -34,9 +36,19 @@ public class ServeCommand implements Callable<Integer> {
     Integer targetPid;
 
     @Option(
+            names = "--restrict-pid",
+            description = "Restrict PID-based tools exclusively to the PID configured via --attach")
+    boolean restrictPid;
+
+    @Option(
             names = "--actuator",
             description = "Target Actuator Base URL (e.g. http://localhost:8080)")
     String actuatorUrl;
+
+    @Option(
+            names = "--pg",
+            description = "Target PostgreSQL JDBC URL (e.g. jdbc:postgresql://localhost:5432/mydb)")
+    String pgUrl;
 
     private final JvmAttachService attachService;
     private final InputStream inStream;
@@ -62,6 +74,12 @@ public class ServeCommand implements Callable<Integer> {
                     "[jvm-mcp] Unsupported transport '"
                             + transport
                             + "'. Supported values: stdio, sse.");
+            new CommandLine(this).usage(System.err);
+            return CommandLine.ExitCode.USAGE;
+        }
+
+        if (restrictPid && targetPid == null) {
+            System.err.println("[jvm-mcp] --restrict-pid requires --attach <PID> to be specified.");
             new CommandLine(this).usage(System.err);
             return CommandLine.ExitCode.USAGE;
         }
@@ -92,10 +110,16 @@ public class ServeCommand implements Callable<Integer> {
         System.err.println("[jvm-mcp] Starting server via transport: " + transport + "...");
 
         try (ToolRegistry registry = new ToolRegistry()) {
-            registry.register(JvmDiagnosticToolHandler.withDefaultPid(attachService, targetPid));
-            registry.register(new PostgresToolHandler());
-            registry.register(new ActuatorToolHandler(actuatorUrl));
-            registry.register(SpringBeansToolHandler.withDefaultPid(attachService, targetPid));
+            registry.register(
+                    JvmDiagnosticToolHandler.withDefaultPid(attachService, targetPid, restrictPid));
+            registry.register(
+                    new PostgresToolHandler(
+                            PostgresSchemaReader::new, System::getenv, pgUrl, true));
+            registry.register(
+                    new ActuatorToolHandler(
+                            ActuatorClient::new, System::getenv, actuatorUrl, true));
+            registry.register(
+                    SpringBeansToolHandler.withDefaultPid(attachService, targetPid, restrictPid));
 
             InputStream in =
                     inStream != null ? inStream : (testInStream != null ? testInStream : System.in);

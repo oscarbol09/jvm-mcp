@@ -8,7 +8,9 @@ import dev.jvmmcp.core.jmx.HikariMXBeanClient;
 import dev.jvmmcp.core.jmx.JmxConnectionManager;
 import dev.jvmmcp.core.jmx.MemoryMXBeanClient;
 import dev.jvmmcp.core.jmx.ThreadMXBeanClient;
+import dev.jvmmcp.core.model.JvmProcess;
 import dev.jvmmcp.core.util.SimpleJson;
+import java.lang.System.Logger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,14 +22,12 @@ import java.util.Map;
  */
 public class JvmDiagnosticToolHandler implements ToolHandler {
 
-    private static final System.Logger LOG =
-            System.getLogger(JvmDiagnosticToolHandler.class.getName());
-
     @FunctionalInterface
     public interface JmxConnector {
         JmxConnectionManager connect(VirtualMachine vm, long pid) throws Exception;
     }
 
+    private static final Logger LOGGER = System.getLogger(JvmDiagnosticToolHandler.class.getName());
     private static final int DEFAULT_HISTOGRAM_LIMIT = 100;
     private static final int DEFAULT_TOP_CPU_LIMIT = 5;
     private static final int MAX_TOP_CPU_LIMIT = 100;
@@ -35,6 +35,7 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
     private final JvmAttachService attachService;
     private final JmxConnector jmxConnector;
     private final Integer defaultPid;
+    private final boolean restrictToDefaultPid;
 
     public JvmDiagnosticToolHandler() {
         this(new JvmAttachService());
@@ -45,19 +46,33 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
     }
 
     public JvmDiagnosticToolHandler(JvmAttachService attachService, JmxConnector jmxConnector) {
-        this(attachService, jmxConnector, null);
+        this(attachService, jmxConnector, null, false);
     }
 
-    private JvmDiagnosticToolHandler(
-            JvmAttachService attachService, JmxConnector jmxConnector, Integer defaultPid) {
+    JvmDiagnosticToolHandler(
+            JvmAttachService attachService,
+            JmxConnector jmxConnector,
+            Integer defaultPid,
+            boolean restrictToDefaultPid) {
+        if (restrictToDefaultPid && defaultPid == null) {
+            throw new IllegalArgumentException(
+                    "restrictToDefaultPid requires a non-null defaultPid");
+        }
         this.attachService = attachService;
         this.jmxConnector = jmxConnector;
         this.defaultPid = defaultPid;
+        this.restrictToDefaultPid = restrictToDefaultPid;
     }
 
     public static JvmDiagnosticToolHandler withDefaultPid(
             JvmAttachService attachService, Integer defaultPid) {
-        return new JvmDiagnosticToolHandler(attachService, defaultJmxConnector(), defaultPid);
+        return withDefaultPid(attachService, defaultPid, false);
+    }
+
+    public static JvmDiagnosticToolHandler withDefaultPid(
+            JvmAttachService attachService, Integer defaultPid, boolean restrictToDefaultPid) {
+        return new JvmDiagnosticToolHandler(
+                attachService, defaultJmxConnector(), defaultPid, restrictToDefaultPid);
     }
 
     private static JmxConnector defaultJmxConnector() {
@@ -68,37 +83,15 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
     }
 
     private Map<String, Object> pidSchema() {
-        Map<String, Object> schema =
-                new LinkedHashMap<>(
-                        Map.of(
-                                "type",
-                                "integer",
-                                "minimum",
-                                1,
-                                "maximum",
-                                Long.MAX_VALUE,
-                                "description",
-                                "Target JVM Process ID"));
-        if (defaultPid != null) {
-            schema.put("default", defaultPid);
-        }
-        return schema;
+        return ToolArgs.pidSchema(defaultPid);
     }
 
     private List<String> requiredPidArguments() {
-        return defaultPid == null ? List.of("pid") : List.of();
+        return ToolArgs.requiredPidArguments(defaultPid);
     }
 
     private long resolvePid(Map<String, Object> args) {
-        if (args != null && args.get("pid") != null) {
-            return ToolArgs.getPositiveLongArg(args, "pid", true);
-        }
-
-        if (defaultPid != null) {
-            return ToolArgs.getPositiveLongArg(Map.of("pid", defaultPid), "pid", true);
-        }
-
-        return ToolArgs.getPositiveLongArg(args, "pid", true);
+        return ToolArgs.resolvePid(args, defaultPid, restrictToDefaultPid);
     }
 
     @Override
@@ -371,8 +364,12 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
         List<Map<String, Object>> content = new ArrayList<>();
 
         if ("list_jvms".equals(toolName)) {
-            content.add(
-                    Map.of("type", "text", "text", SimpleJson.toJson(attachService.listJvms())));
+            List<JvmProcess> jvms = attachService.listJvms();
+            if (restrictToDefaultPid && defaultPid != null) {
+                long allowedPid = defaultPid.longValue();
+                jvms = jvms.stream().filter(jvm -> jvm.pid() == allowedPid).toList();
+            }
+            content.add(Map.of("type", "text", "text", SimpleJson.toJson(jvms)));
             return Map.of("content", content);
         }
 
@@ -510,9 +507,9 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                 try {
                     attachService.detach(vm);
                 } catch (Exception e) {
-                    LOG.log(
-                            System.Logger.Level.DEBUG,
-                            "Failed to detach from JVM pid=" + pid + " during cleanup",
+                    LOGGER.log(
+                            Logger.Level.DEBUG,
+                            "Failed to detach from JVM " + pid + " during cleanup",
                             e);
                 }
             }
@@ -527,8 +524,8 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
                     ? System.getProperty("java.specification.version")
                     : vm.getSystemProperties().getProperty("java.specification.version");
         } catch (Exception e) {
-            LOG.log(
-                    System.Logger.Level.DEBUG,
+            LOGGER.log(
+                    Logger.Level.DEBUG,
                     "Failed to read java.specification.version from target JVM",
                     e);
             return null;

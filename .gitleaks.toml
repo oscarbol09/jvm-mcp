@@ -2,8 +2,11 @@
 useDefault = true
 
 [allowlist]
-description = "Allow synthetic sample tokens in test suites"
+description = "Allow intentional synthetic test fixtures and dummy credentials in specific test files"
 paths = [
-    '''core/src/test/.*''',
-    '''mcp-server/src/test/.*'''
+    '''^core/src/test/java/dev/jvmmcp/core/util/SensitiveDataRedactorTest\.java$''',
+    '''^core/src/test/java/dev/jvmmcp/core/pg/PostgresSchemaReaderValidationTest\.java$''',
+    '''^core/src/test/java/dev/jvmmcp/core/spring/ActuatorProbeAuthTest\.java$''',
+    '''^core/src/test/resources/actuator-test-keystore\.p12$''',
+    '''^core/src/test/resources/agent/jvm-mcp-agent\.jar$'''
 ]

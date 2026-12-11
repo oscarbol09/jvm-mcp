@@ -1,6 +1,7 @@
 package dev.jvmmcp.core.attach;
 
 import dev.jvmmcp.core.model.Framework;
+import java.lang.System.Logger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import java.util.regex.Pattern;
 /** Heuristic detector for identifying common JVM frameworks from process metadata. */
 public final class FrameworkDetector {
 
+    private static final Logger LOGGER = System.getLogger(FrameworkDetector.class.getName());
     private static final Pattern COMMAND_TOKEN = Pattern.compile("\"([^\"]*)\"|(\\S+)");
 
     private FrameworkDetector() {}
@@ -81,9 +83,13 @@ public final class FrameworkDetector {
                         }
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 // Ignore exceptions during heuristic detection (e.g. InvalidPathException or
                 // IOException)
+                LOGGER.log(
+                        Logger.Level.DEBUG,
+                        "Failed to inspect JAR manifest for framework detection: " + jarPath,
+                        e);
             }
         }
 

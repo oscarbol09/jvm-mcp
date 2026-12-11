@@ -15,7 +15,6 @@ import com.sun.net.httpserver.HttpsServer;
 import com.sun.tools.attach.VirtualMachine;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.Constructor;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -167,6 +166,38 @@ class ActuatorProbeTest {
         assertThat(result).isPresent();
         assertThat(result.get().url()).startsWith("http://127.0.0.1:" + port);
         assertThat(result.get().url()).contains(":" + port + "/actuator/beans");
+        assertThat(result.get().rawJson()).isEqualTo(BEANS_PAYLOAD);
+    }
+
+    @Test
+    @DisplayName("probe reports the matched path (/beans), not a hardcoded /actuator/beans (#279)")
+    void shouldReportMatchedPathWhenBeansServedAtRoot() throws Exception {
+        // management.endpoints.web.base-path=/ serves beans at /beans while /actuator/beans 404s.
+        // Regression for #279: ProbeResult.url() must point at the path that actually responded,
+        // otherwise a caller reusing the URL re-requests /actuator/beans and gets a 404.
+        server.createContext(
+                "/beans",
+                exchange -> {
+                    byte[] body = BEANS_PAYLOAD.getBytes(StandardCharsets.UTF_8);
+                    exchange.sendResponseHeaders(200, body.length);
+                    try (java.io.OutputStream os = exchange.getResponseBody()) {
+                        os.write(body);
+                    }
+                });
+        server.start();
+
+        Properties sysProps = new Properties();
+        sysProps.setProperty("management.server.port", String.valueOf(port));
+
+        when(virtualMachine.getSystemProperties()).thenReturn(sysProps);
+        when(virtualMachine.getAgentProperties()).thenReturn(new Properties());
+
+        ActuatorProbe probe = new ActuatorProbe();
+        Optional<ActuatorProbe.ProbeResult> result = probe.probe(virtualMachine);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().url()).isEqualTo("http://127.0.0.1:" + port + "/beans");
+        assertThat(result.get().url()).doesNotContain("/actuator/beans");
         assertThat(result.get().rawJson()).isEqualTo(BEANS_PAYLOAD);
     }
 
@@ -451,11 +482,7 @@ class ActuatorProbeTest {
         ActuatorProbe probe = new ActuatorProbe(auth);
         assertThat(probe).isNotNull();
 
-        Class<?> trustAllClass =
-                Class.forName("dev.jvmmcp.core.spring.ActuatorProbe$TrustAllManager");
-        Constructor<?> ctor = trustAllClass.getDeclaredConstructor();
-        ctor.setAccessible(true);
-        X509ExtendedTrustManager manager = (X509ExtendedTrustManager) ctor.newInstance();
+        X509ExtendedTrustManager manager = new ActuatorTlsSupport.TrustAllManager();
 
         manager.checkClientTrusted(new X509Certificate[0], "RSA");
         manager.checkServerTrusted(new X509Certificate[0], "RSA");
@@ -757,5 +784,16 @@ class ActuatorProbeTest {
 
         assertThat(result).isEmpty();
         assertThat(redirectedRequests.get()).isZero();
+    }
+
+    @Test
+    @DisplayName("fetchFromUrl rejects non-localhost domains to prevent DNS rebinding")
+    void shouldRejectArbitraryDomainsAgainstDnsRebinding() {
+        ActuatorProbe probe = new ActuatorProbe();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> probe.fetchFromUrl("http://localtest.me:8080"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "SSRF Protection: Actuator URL host must be localhost or a literal loopback IP");
     }
 }

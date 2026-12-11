@@ -5,12 +5,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import dev.jvmmcp.core.spring.ActuatorAuth;
 import dev.jvmmcp.core.spring.ActuatorClient;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -315,5 +319,90 @@ class ActuatorToolHandlerTest {
             assertThat(url).doesNotContainKey("default");
             assertThat((List<String>) schema.get("required")).containsExactly("url");
         }
+    }
+
+    @Test
+    @DisplayName("metrics parameter description documents the maximum batch size of 50")
+    @SuppressWarnings("unchecked")
+    void testMetricsParameterDocumentsMaxBatchSize() {
+        Map<String, Object> definition =
+                handlerToolDefinition(new ActuatorToolHandler((url, auth) -> mockClient));
+        Map<String, Object> schema = (Map<String, Object>) definition.get("inputSchema");
+        Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
+        Map<String, Object> metrics = (Map<String, Object>) properties.get("metrics");
+
+        assertThat(metrics.get("description").toString()).contains("50");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"http://localhost:9090", "https://localhost:8080", "http://127.0.0.1:8080"})
+    @DisplayName("rejects cross-origin url when defaultUrl and env credentials are configured")
+    void testConfiguredCredentialsRejectCrossOriginUrl(String crossOriginUrl) {
+        Map<String, String> env = Map.of("ACTUATOR_TOKEN", "secret-token");
+        AtomicBoolean factoryInvoked = new AtomicBoolean(false);
+        ActuatorToolHandler handler =
+                new ActuatorToolHandler(
+                        (url, auth) -> {
+                            factoryInvoked.set(true);
+                            return mockClient;
+                        },
+                        env::get,
+                        "http://localhost:8080",
+                        true);
+
+        assertThatThrownBy(
+                        () -> handler.execute("get_actuator_health", Map.of("url", crossOriginUrl)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "SSRF Protection: Configured Actuator credentials can only be used with the configured --actuator origin");
+        assertThat(factoryInvoked.get()).isFalse();
+    }
+
+    @Test
+    @DisplayName("allows same-origin url with configured credentials across paths and casing")
+    void testConfiguredCredentialsAllowSameOriginUrl() throws Exception {
+        when(mockClient.getHealth()).thenReturn("{\"status\":\"UP\"}");
+        Map<String, String> env = Map.of("ACTUATOR_USER", "admin", "ACTUATOR_PASSWORD", "secret");
+        ActuatorToolHandler handler =
+                new ActuatorToolHandler(
+                        (url, auth) -> {
+                            assertThat(auth.hasCredentials()).isTrue();
+                            return mockClient;
+                        },
+                        env::get,
+                        "http://localhost",
+                        true);
+
+        handler.execute("get_actuator_health", Map.of("url", "HTTP://LOCALHOST:80/app"));
+
+        verify(mockClient).getHealth();
+    }
+
+    @Test
+    @DisplayName("requireConfiguredUrlForEnvAuth omits env credentials when defaultUrl is absent")
+    void testRequireConfiguredUrlOmitsEnvCredentialsWhenDefaultUrlIsMissing() throws Exception {
+        when(mockClient.getHealth()).thenReturn("{\"status\":\"UP\"}");
+        Map<String, String> env =
+                Map.of(
+                        "ACTUATOR_USER", "admin",
+                        "ACTUATOR_PASSWORD", "secret",
+                        "ACTUATOR_TOKEN", "secret-token",
+                        "ACTUATOR_INSECURE", "true");
+        ActuatorToolHandler handler =
+                new ActuatorToolHandler(
+                        (url, auth) -> {
+                            assertThat(auth).isEqualTo(ActuatorAuth.NONE);
+                            return mockClient;
+                        },
+                        env::get,
+                        null,
+                        true);
+
+        Map<String, Object> result =
+                handler.execute("get_actuator_health", Map.of("url", "http://localhost:8080"));
+
+        assertThat(result.get("isError")).isNull();
+        verify(mockClient).getHealth();
     }
 }

@@ -1,1 +1,1 @@
-844e87dbe3f170fbe309d09466822d67c973fa71:core/src/test/java/dev/jvmmcp/core/util/SensitiveDataRedactorTest.java:jwt:63
+# No per-finding ignores; intentional synthetic test fixtures are scoped in .gitleaks.toml

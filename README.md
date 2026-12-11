@@ -232,12 +232,12 @@ Add `jvm-mcp` to your `claude_desktop_config.json`:
 *(If running from the repository fat JAR directly: `"command": "java", "args": ["-jar", "/path/to/jvm-mcp-server-1.2.0.jar", "serve"]`)*
 
 > [!TIP]
-> **Single-Target Mode (`--attach` and `--actuator`)**: If your AI pair-programming workflow focuses on a specific local application or service, pass defaults directly in `args`:
+> **Single-Target Mode (`--attach`, `--restrict-pid`, `--actuator`, `--pg`)**: If your AI pair-programming workflow focuses on a specific local application or service, pass defaults directly in `args`:
 > ```json
-> "args": ["serve", "--attach", "45231"]
+> "args": ["serve", "--attach", "45231", "--restrict-pid"]
 > ```
-> or `"args": ["serve", "--actuator", "http://localhost:8080"]`.
-> When configured, the server marks `pid` and `url` as optional in tool schemas, so AI assistants can call tools without needing to pass or ask for target parameters every time. Explicit arguments in tool calls continue to take precedence.
+> or `"args": ["serve", "--actuator", "http://localhost:8080", "--pg", "jdbc:postgresql://localhost:5432/mydb"]`.
+> When configured, the server marks `pid` and `url` as optional in tool schemas, so AI assistants can call tools without needing to pass or ask for target parameters every time. Explicit arguments in tool calls continue to take precedence unless `--restrict-pid` is enabled (which rejects any PID other than `--attach` and filters `list_jvms`). Environment credentials (`ACTUATOR_USER`, `ACTUATOR_PASSWORD`, `ACTUATOR_TOKEN`) in `serve` are bound strictly to the origin configured via `--actuator`, and PostgreSQL environment credentials (`PGUSER`, `PG_USER`, `PGPASSWORD`, `PG_PASSWORD`) are bound strictly to the target configured via `--pg`; both are omitted otherwise.
 
 ### Cursor / Windsurf
 
@@ -277,8 +277,8 @@ jvm-mcp pg --url "jdbc:postgresql://localhost:5432/mydb" --action missing-indexe
 # Query Spring Boot Actuator endpoints (loopback-only target)
 jvm-mcp actuator --url "http://localhost:8080" metrics
 
-# Run MCP stdio server with optional defaults (making pid or url optional in tool schemas)
-jvm-mcp serve [--attach <pid>] [--actuator <url>]
+# Run MCP stdio server with optional defaults and strict target bindings
+jvm-mcp serve [--attach <pid>] [--restrict-pid] [--actuator <url>] [--pg <url>]
 ```
 
 The memory pressure summary reports heap and Metaspace/Class Space utilization
@@ -338,7 +338,7 @@ The server exposes 15 diagnostic tools to AI assistants:
 | `find_missing_indexes` | High sequential scan tables with low index usage via `pg_stat_user_tables`. | `url` (string), `user` / `password` (string, optional), `schema` (string, optional), `minTableSizeMb` (integer, optional, default 1, range 0..8796093022207) |
 | `find_slow_queries` | Query profiles from `pg_stat_statements`, ranked by cumulative execution time. Reports total, mean, and maximum execution times in milliseconds. | `url` (string), `user` / `password` (string, optional), `limit` (integer, optional, default 20, range 1..100) |
 | `get_actuator_health` | Recursively parsed Spring Boot `/actuator/health` component status. | `url` (string) |
-| `get_actuator_metrics` | Batch or individual diagnostic metric values from `/actuator/metrics`. | `url` (string), `metrics` (string, optional) |
+| `get_actuator_metrics` | Batch or individual diagnostic metric values from `/actuator/metrics`. | `url` (string), `metrics` (string, optional, max 50 comma-separated names) |
 | `get_actuator_startup` | Startup timeline and slowest beans from `/actuator/startup`. | `url` (string) |
 
 Every tool publishes a human-readable `title` and an object `inputSchema` with
@@ -389,6 +389,11 @@ When Spring bean discovery fails (e.g. Spring Boot JMX MBeans are disabled and A
 ```
 
 When pools are available, `pools` contains the existing per-pool metrics and `note` is `null`.
+
+PostgreSQL tools share an LRU cache of up to five reusable connection pools. Evicted pools
+remain open until their in-flight connection acquisitions and database calls finish, so
+the total number of live pools can temporarily exceed five. They close when the last call
+releases its connection; JVM shutdown also cleans up cached and retired pools.
 
 Missing-index analysis flags tables with more than 100 sequential scans and 10,000 tuples
 read when sequential scans exceed twice the index scans, or index scan statistics are absent.

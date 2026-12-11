@@ -75,11 +75,125 @@ class McpDispatcherTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) resp.get("result");
         assertThat(result.get("protocolVersion")).isEqualTo("2024-11-05");
+        assertThat(dispatcher.getNegotiatedProtocolVersion()).isEqualTo("2024-11-05");
+        assertThat(dispatcher.isInitialized()).isFalse();
 
         @SuppressWarnings("unchecked")
         Map<String, Object> serverInfo = (Map<String, Object>) result.get("serverInfo");
         assertThat(serverInfo.get("name")).isEqualTo("test-mcp");
         assertThat(serverInfo.get("version")).isEqualTo("2.0.0");
+    }
+
+    @Test
+    @DisplayName("initialize negotiates 2026-07-28 when requested by client")
+    @SuppressWarnings("unchecked")
+    void testInitializeNegotiatesLatestProtocolVersion() {
+        String line =
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\","
+                        + "\"params\":{\"protocolVersion\":\"2026-07-28\","
+                        + "\"capabilities\":{},\"clientInfo\":{\"name\":\"client\",\"version\":\"1.0\"}}}";
+        Map<String, Object> resp = dispatchRequiredMap(line);
+        Map<String, Object> result = (Map<String, Object>) resp.get("result");
+
+        assertThat(result).containsEntry("protocolVersion", "2026-07-28");
+        assertThat(dispatcher.getNegotiatedProtocolVersion()).isEqualTo("2026-07-28");
+        assertThat(dispatcher.isInitialized()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"2024-11-05\"", "\"2025-03-26\"", "null"})
+    @DisplayName("initialize echoes 2024-11-05 for legacy, unsupported, or null protocolVersion")
+    @SuppressWarnings("unchecked")
+    void testInitializeFallsBackToLegacyProtocolVersion(String requestedVersionJson) {
+        String line =
+                String.format(
+                        "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"initialize\",\"params\":{\"protocolVersion\":%s}}",
+                        requestedVersionJson);
+        Map<String, Object> resp = dispatchRequiredMap(line);
+        Map<String, Object> result = (Map<String, Object>) resp.get("result");
+
+        assertThat(result).containsEntry("protocolVersion", "2024-11-05");
+        assertThat(dispatcher.getNegotiatedProtocolVersion()).isEqualTo("2024-11-05");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "null"})
+    @DisplayName("server/discover returns stateless MCP 2026-07-28 discovery metadata")
+    @SuppressWarnings("unchecked")
+    void testServerDiscoverValidParams(String paramsJson) {
+        String line =
+                String.format(
+                        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"server/discover\",\"params\":%s}",
+                        paramsJson);
+        Map<String, Object> resp = dispatchRequiredMap(line);
+        assertThat(resp).containsEntry("id", 4).doesNotContainKey("error");
+
+        Map<String, Object> result = (Map<String, Object>) resp.get("result");
+        assertThat(result)
+                .containsEntry("resultType", "complete")
+                .containsEntry("supportedVersions", List.of("2026-07-28", "2024-11-05"))
+                .containsEntry("capabilities", Map.of("tools", Map.of()))
+                .containsEntry(
+                        "instructions",
+                        "JVM diagnostic MCP server exposing local JVM, Spring Boot, HikariCP, Actuator, and PostgreSQL inspection tools.");
+
+        Map<String, Object> meta = (Map<String, Object>) result.get("_meta");
+        assertThat(meta)
+                .containsEntry(
+                        "io.modelcontextprotocol/serverInfo",
+                        Map.of("name", "test-mcp", "version", "2.0.0"));
+        assertThat(dispatcher.isInitialized()).isFalse();
+    }
+
+    @Test
+    @DisplayName("server/discover succeeds when params is omitted")
+    @SuppressWarnings("unchecked")
+    void testServerDiscoverWithoutParams() {
+        String line = "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"server/discover\"}";
+        Map<String, Object> resp = dispatchRequiredMap(line);
+        Map<String, Object> result = (Map<String, Object>) resp.get("result");
+
+        assertThat(result).containsEntry("resultType", "complete");
+        assertThat((Map<String, Object>) result.get("_meta"))
+                .containsKey("io.modelcontextprotocol/serverInfo");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"invalid\"", "[1,2]", "42", "true"})
+    @DisplayName("server/discover rejects non-object params with -32602")
+    @SuppressWarnings("unchecked")
+    void testServerDiscoverInvalidParams(String invalidParamsJson) {
+        String line =
+                String.format(
+                        "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"server/discover\",\"params\":%s}",
+                        invalidParamsJson);
+        Map<String, Object> resp = dispatchRequiredMap(line);
+
+        assertThat(resp).containsKey("error").doesNotContainKey("result");
+        Map<String, Object> error = (Map<String, Object>) resp.get("error");
+        assertThat(error.get("code")).isEqualTo(-32602);
+        assertThat(error.get("message").toString()).contains("Invalid params");
+    }
+
+    @Test
+    @DisplayName("stateless tools/list and tools/call succeed before notifications/initialized")
+    @SuppressWarnings("unchecked")
+    void testStatelessToolCallsAllowedWithoutInitializedNotification() {
+        String initLine =
+                "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}";
+        dispatchRequiredMap(initLine);
+        assertThat(dispatcher.isInitialized()).isFalse();
+
+        Map<String, Object> listResp =
+                dispatchRequiredMap("{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}");
+        Map<String, Object> listResult = (Map<String, Object>) listResp.get("result");
+        assertThat((List<?>) listResult.get("tools")).hasSize(1);
+
+        Map<String, Object> callResp =
+                dispatchRequiredMap(
+                        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"mock_tool\",\"arguments\":{}}}");
+        assertThat(callResp).containsKey("result").doesNotContainKey("error");
+        assertThat(dispatcher.isInitialized()).isFalse();
     }
 
     @Test
@@ -466,6 +580,9 @@ class McpDispatcherTest {
                 "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"initialize\",\"params\":[1,2]}",
                 "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"initialize\",\"params\":{\"protocolVersion\":123}}",
                 "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\" \"}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"initialize\",\"params\":{\"capabilities\":\"invalid\"}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":19,\"method\":\"initialize\",\"params\":{\"clientInfo\":[]}}",
+                "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"notifications/initialized\",\"params\":\"invalid\"}",
                 "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"ping\",\"params\":\"invalid\"}",
                 "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/list\",\"params\":42}",
                 "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/list\",\"params\":{\"cursor\":99}}"

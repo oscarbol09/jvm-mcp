@@ -1,26 +1,25 @@
 package dev.jvmmcp.core.spring;
 
+import dev.jvmmcp.core.util.SimpleJson;
 import java.lang.System.Logger;
 import java.net.InetAddress;
-import java.net.Socket;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.security.GeneralSecurityException;
-import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLEngine;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509ExtendedTrustManager;
 
 /**
  * Lightweight HTTP client for reading Spring Boot Actuator endpoints (health, metrics, startup,
@@ -29,6 +28,8 @@ import javax.net.ssl.X509ExtendedTrustManager;
 public class ActuatorClient {
 
     private static final Logger LOGGER = System.getLogger(ActuatorClient.class.getName());
+
+    public static final int MAX_BATCH_METRICS = 50;
 
     private static final long MAX_PAYLOAD_SIZE = 30L * 1024 * 1024; // 30MB
 
@@ -100,8 +101,77 @@ public class ActuatorClient {
             throw new IllegalArgumentException("SSRF Protection: Malformed or missing host in URL");
         }
 
-        validateLoopbackHost(host, hostResolver);
+        validateLoopbackTarget(host, hostResolver);
         return trimmed.replaceAll("/+$", "");
+    }
+
+    private static void validateLoopbackTarget(String host, HostResolver resolver) {
+        validateLiteralOrLocalhostHost(host);
+        validateLoopbackHost(host, resolver);
+    }
+
+    static void validateLiteralOrLocalhostHost(String host) {
+        String cleanHost = stripBrackets(host);
+        if (cleanHost.equalsIgnoreCase("localhost") || isIpLiteral(host, cleanHost)) {
+            return;
+        }
+        throw new IllegalArgumentException(
+                "SSRF Protection: Actuator URL host must be localhost or a literal loopback IP");
+    }
+
+    private static String stripBrackets(String host) {
+        return host.startsWith("[") && host.endsWith("]")
+                ? host.substring(1, host.length() - 1)
+                : host;
+    }
+
+    private static boolean isIpLiteral(String host, String cleanHost) {
+        if (host.startsWith("[") && host.endsWith("]")) {
+            return isIpv6Literal(cleanHost);
+        }
+        return isIpv4Literal(cleanHost);
+    }
+
+    private static boolean isIpv6Literal(String cleanHost) {
+        int zoneIdx = cleanHost.indexOf('%');
+        String addr = zoneIdx >= 0 ? cleanHost.substring(0, zoneIdx) : cleanHost;
+        if (addr.indexOf(':') < 0) {
+            return false;
+        }
+        for (int i = 0; i < addr.length(); i++) {
+            char c = addr.charAt(i);
+            boolean hex =
+                    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!hex && c != ':' && c != '.') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isIpv4Literal(String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 3) {
+                return false;
+            }
+            if (part.length() > 1 && part.charAt(0) == '0') {
+                return false;
+            }
+            for (int i = 0; i < part.length(); i++) {
+                char c = part.charAt(i);
+                if (c < '0' || c > '9') {
+                    return false;
+                }
+            }
+            if (Integer.parseInt(part) > 255) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static void validateLoopbackHost(String host) {
@@ -116,10 +186,7 @@ public class ActuatorClient {
             throw new IllegalArgumentException("SSRF Protection: Host resolver cannot be null");
         }
 
-        String cleanHost =
-                host.startsWith("[") && host.endsWith("]")
-                        ? host.substring(1, host.length() - 1)
-                        : host;
+        String cleanHost = stripBrackets(host);
 
         // An empty hostname can resolve to loopback in InetAddress.
         if (cleanHost.isBlank()) {
@@ -161,46 +228,9 @@ public class ActuatorClient {
             LOGGER.log(
                     Logger.Level.WARNING,
                     "Insecure TLS mode enabled for Actuator. Server certificate verification is disabled.");
-            builder.sslContext(trustAllSslContext());
+            builder.sslContext(ActuatorTlsSupport.trustAllSslContext());
         }
         return builder.build();
-    }
-
-    private static SSLContext trustAllSslContext() {
-        try {
-            SSLContext context = SSLContext.getInstance("TLSv1.3");
-            context.init(null, new TrustManager[] {new TrustAllManager()}, null);
-            return context;
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("Unable to initialise insecure TLS context", e);
-        }
-    }
-
-    private static final class TrustAllManager extends X509ExtendedTrustManager {
-        @Override
-        public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-
-        @Override
-        public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-
-        @Override
-        public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) {}
-
-        @Override
-        public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) {}
-
-        @Override
-        public void checkClientTrusted(
-                X509Certificate[] chain, String authType, SSLEngine engine) {}
-
-        @Override
-        public void checkServerTrusted(
-                X509Certificate[] chain, String authType, SSLEngine engine) {}
-
-        @Override
-        public X509Certificate[] getAcceptedIssuers() {
-            return new X509Certificate[0];
-        }
     }
 
     private HttpRequest.Builder newRequest(String url) {
@@ -222,7 +252,7 @@ public class ActuatorClient {
         }
 
         // Revalidate all resolved addresses immediately before building the request.
-        validateLoopbackHost(host, hostResolver);
+        validateLoopbackTarget(host, hostResolver);
 
         HttpRequest.Builder builder =
                 HttpRequest.newBuilder()
@@ -294,15 +324,13 @@ public class ActuatorClient {
 
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return response.body() != null ? response.body() : "{}";
-            } else {
-                // If it's a 503 from /actuator/health, Spring boot returns 503 with the payload
-                // indicating DOWN
-                if (response.statusCode() == 503 && targetPath.contains("/health")) {
-                    return response.body() != null ? response.body() : "{}";
-                }
-                handleSemanticError(response.statusCode(), targetUrl);
-                throw new RuntimeException("Unreachable code");
             }
+            // If it's a 503 from /actuator/health, Spring Boot returns 503 with the payload
+            // indicating DOWN
+            if (response.statusCode() == 503 && targetPath.contains("/health")) {
+                return response.body() != null ? response.body() : "{}";
+            }
+            throw handleSemanticError(response.statusCode(), targetUrl);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted while fetching " + targetUrl, e);
@@ -313,32 +341,31 @@ public class ActuatorClient {
         }
     }
 
-    private void handleSemanticError(int statusCode, String targetUrl) {
-        switch (statusCode) {
-            case 401:
-                throw new RuntimeException(
-                        "HTTP 401 Unauthorized: Authentication is required to access '"
-                                + targetUrl
-                                + "'. Please provide valid credentials (e.g., Basic/Bearer) or adjust your SecurityFilterChain to permit access.");
-            case 403:
-                throw new RuntimeException(
-                        "HTTP 403 Forbidden: You do not have permission to view '"
-                                + targetUrl
-                                + "'. Ensure your user has the required roles mapped in Spring Security.");
-            case 404:
-                throw new RuntimeException(
-                        "HTTP 404 Not Found: Actuator endpoint '"
-                                + targetUrl
-                                + "' not found. Ensure it is enabled via 'management.endpoint.<id>.enabled=true' and exposed over HTTP via 'management.endpoints.web.exposure.include'. Verify 'management.endpoints.web.base-path' (default is /actuator).");
-            case 503:
-                throw new RuntimeException(
-                        "HTTP 503 Service Unavailable: Gateway or service at '"
-                                + targetUrl
-                                + "' is temporarily offline.");
-            default:
-                throw new RuntimeException(
-                        "Failed to fetch " + targetUrl + " - HTTP " + statusCode);
-        }
+    private RuntimeException handleSemanticError(int statusCode, String targetUrl) {
+        return switch (statusCode) {
+            case 401 ->
+                    new RuntimeException(
+                            "HTTP 401 Unauthorized: Authentication is required to access '"
+                                    + targetUrl
+                                    + "'. Please provide valid credentials (e.g., Basic/Bearer) or adjust your SecurityFilterChain to permit access.");
+            case 403 ->
+                    new RuntimeException(
+                            "HTTP 403 Forbidden: You do not have permission to view '"
+                                    + targetUrl
+                                    + "'. Ensure your user has the required roles mapped in Spring Security.");
+            case 404 ->
+                    new RuntimeException(
+                            "HTTP 404 Not Found: Actuator endpoint '"
+                                    + targetUrl
+                                    + "' not found. Ensure it is enabled via 'management.endpoint.<id>.enabled=true' and exposed over HTTP via 'management.endpoints.web.exposure.include'. Verify 'management.endpoints.web.base-path' (default is /actuator).");
+            case 503 ->
+                    new RuntimeException(
+                            "HTTP 503 Service Unavailable: Gateway or service at '"
+                                    + targetUrl
+                                    + "' is temporarily offline.");
+            default ->
+                    new RuntimeException("Failed to fetch " + targetUrl + " - HTTP " + statusCode);
+        };
     }
 
     public String getHealth() {
@@ -372,8 +399,7 @@ public class ActuatorClient {
             throw new IllegalArgumentException("SSRF Protection: Invalid metric name");
         }
 
-        return java.net.URLEncoder.encode(normalizedName, StandardCharsets.UTF_8)
-                .replace("+", "%20");
+        return URLEncoder.encode(normalizedName, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private record EncodedMetricName(String name, String encodedName) {}
@@ -391,6 +417,14 @@ public class ActuatorClient {
         if (metricNames == null || metricNames.isEmpty()) {
             return getMetrics();
         }
+        if (metricNames.size() > MAX_BATCH_METRICS) {
+            throw new IllegalArgumentException(
+                    "Too many metrics requested in batch: "
+                            + metricNames.size()
+                            + " (max "
+                            + MAX_BATCH_METRICS
+                            + ")");
+        }
 
         Duration effectiveTimeout =
                 (timeout == null || timeout.isNegative() || timeout.isZero())
@@ -403,89 +437,7 @@ public class ActuatorClient {
                         .map(name -> new EncodedMetricName(name, encodeMetricName(name)))
                         .toList();
 
-        List<MetricBatchTask> tasks =
-                encodedNames.stream()
-                        .map(
-                                metric -> {
-                                    String name = metric.name();
-                                    String encodedName = metric.encodedName();
-                                    String targetUrl = baseUrl + metricsPath() + "/" + encodedName;
-                                    HttpRequest request = newRequest(targetUrl).GET().build();
-
-                                    CompletableFuture<HttpResponse<String>> httpFuture =
-                                            httpClient.sendAsync(
-                                                    request,
-                                                    HttpPayloadHandlers.limitingStringHandler(
-                                                            MAX_PAYLOAD_SIZE));
-
-                                    CompletableFuture<String> resultFuture =
-                                            httpFuture
-                                                    .thenApply(
-                                                            response -> {
-                                                                String jsonKey =
-                                                                        dev.jvmmcp.core.util
-                                                                                .SimpleJson.toJson(
-                                                                                name);
-                                                                if (response.statusCode() == 200) {
-                                                                    String body = response.body();
-                                                                    return jsonKey
-                                                                            + ": "
-                                                                            + (body == null
-                                                                                            || body
-                                                                                                    .isBlank()
-                                                                                    ? "null"
-                                                                                    : body);
-                                                                } else if (response.statusCode()
-                                                                        == 404) {
-                                                                    return jsonKey + ": null";
-                                                                } else {
-                                                                    throw new RuntimeException(
-                                                                            "HTTP "
-                                                                                    + response
-                                                                                            .statusCode());
-                                                                }
-                                                            })
-                                                    .exceptionally(
-                                                            ex -> {
-                                                                Throwable cause =
-                                                                        ex
-                                                                                        instanceof
-                                                                                        java.util
-                                                                                                .concurrent
-                                                                                                .CompletionException
-                                                                                ? ex.getCause()
-                                                                                : ex;
-                                                                if (cause
-                                                                                instanceof
-                                                                                java.util.concurrent
-                                                                                        .CancellationException
-                                                                        || cause
-                                                                                instanceof
-                                                                                java.util.concurrent
-                                                                                        .TimeoutException
-                                                                        || cause
-                                                                                instanceof
-                                                                                java.net.http
-                                                                                        .HttpTimeoutException) {
-                                                                    return dev.jvmmcp.core.util
-                                                                                    .SimpleJson
-                                                                                    .toJson(name)
-                                                                            + ": {\"error\": \"Request timed out\"}";
-                                                                }
-                                                                LOGGER.log(
-                                                                        Logger.Level.WARNING,
-                                                                        "Failed to fetch metric {0}: {1}",
-                                                                        name,
-                                                                        ex.getMessage());
-                                                                return dev.jvmmcp.core.util
-                                                                                .SimpleJson.toJson(
-                                                                                name)
-                                                                        + ": {\"error\": \"Failed to fetch\"}";
-                                                            });
-
-                                    return new MetricBatchTask(name, httpFuture, resultFuture);
-                                })
-                        .toList();
+        List<MetricBatchTask> tasks = encodedNames.stream().map(this::startMetricRequest).toList();
 
         CompletableFuture<?>[] resultFutures =
                 tasks.stream().map(MetricBatchTask::resultFuture).toArray(CompletableFuture[]::new);
@@ -507,32 +459,84 @@ public class ActuatorClient {
                     ex.getMessage());
         }
 
+        cancelPendingTasks(tasks);
+
+        return tasks.stream()
+                .map(ActuatorClient::collectMetricResult)
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining(", ", "{", "}"));
+    }
+
+    private MetricBatchTask startMetricRequest(EncodedMetricName metric) {
+        String name = metric.name();
+        String targetUrl = baseUrl + metricsPath() + "/" + metric.encodedName();
+        HttpRequest request = newRequest(targetUrl).GET().build();
+
+        CompletableFuture<HttpResponse<String>> httpFuture =
+                httpClient.sendAsync(
+                        request, HttpPayloadHandlers.limitingStringHandler(MAX_PAYLOAD_SIZE));
+
+        CompletableFuture<String> resultFuture =
+                httpFuture
+                        .thenApply(response -> formatMetricResponse(name, response))
+                        .exceptionally(ex -> mapMetricException(name, ex));
+
+        return new MetricBatchTask(name, httpFuture, resultFuture);
+    }
+
+    private static String formatMetricResponse(String name, HttpResponse<String> response) {
+        String jsonKey = SimpleJson.toJson(name);
+        if (response.statusCode() == 200) {
+            String body = response.body();
+            return jsonKey + ": " + (body == null || body.isBlank() ? "null" : body);
+        }
+        if (response.statusCode() == 404) {
+            return jsonKey + ": null";
+        }
+        throw new RuntimeException("HTTP " + response.statusCode());
+    }
+
+    private static String mapMetricException(String name, Throwable ex) {
+        Throwable cause = ex instanceof CompletionException ? ex.getCause() : ex;
+        if (cause instanceof CancellationException
+                || cause instanceof TimeoutException
+                || cause instanceof HttpTimeoutException) {
+            return SimpleJson.toJson(name) + ": {\"error\": \"Request timed out\"}";
+        }
+        LOGGER.log(Logger.Level.WARNING, "Failed to fetch metric {0}: {1}", name, ex.getMessage());
+        return SimpleJson.toJson(name) + ": {\"error\": \"Failed to fetch\"}";
+    }
+
+    private static void cancelPendingTasks(List<MetricBatchTask> tasks) {
         for (MetricBatchTask task : tasks) {
             if (!task.resultFuture.isDone()) {
                 task.resultFuture.complete(
-                        dev.jvmmcp.core.util.SimpleJson.toJson(task.name)
-                                + ": {\"error\": \"Request timed out\"}");
+                        SimpleJson.toJson(task.name) + ": {\"error\": \"Request timed out\"}");
                 try {
                     task.httpFuture.cancel(true);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    LOGGER.log(
+                            Logger.Level.DEBUG,
+                            "Failed to cancel timed-out metric request for {0}: {1}",
+                            task.name,
+                            e.getMessage());
                 }
             }
         }
+    }
 
-        return tasks.stream()
-                .map(
-                        task -> {
-                            try {
-                                return task.resultFuture.getNow(
-                                        dev.jvmmcp.core.util.SimpleJson.toJson(task.name)
-                                                + ": {\"error\": \"Request timed out\"}");
-                            } catch (Exception e) {
-                                return dev.jvmmcp.core.util.SimpleJson.toJson(task.name)
-                                        + ": {\"error\": \"Failed to fetch\"}";
-                            }
-                        })
-                .filter(Objects::nonNull)
-                .collect(Collectors.joining(", ", "{", "}"));
+    private static String collectMetricResult(MetricBatchTask task) {
+        try {
+            return task.resultFuture.getNow(
+                    SimpleJson.toJson(task.name) + ": {\"error\": \"Request timed out\"}");
+        } catch (Exception e) {
+            LOGGER.log(
+                    Logger.Level.DEBUG,
+                    "Failed to collect metric result for {0}: {1}",
+                    task.name,
+                    e.getMessage());
+            return SimpleJson.toJson(task.name) + ": {\"error\": \"Failed to fetch\"}";
+        }
     }
 
     public String getStartup() {

@@ -1,20 +1,32 @@
 package dev.jvmmcp.core.spring;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.sun.net.httpserver.HttpServer;
+import com.sun.tools.attach.VirtualMachine;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class ActuatorProbeAuthTest {
 
@@ -144,5 +156,92 @@ class ActuatorProbeAuthTest {
                 .doesNotContain("s3cret");
         assertThat(ActuatorAuth.bearer("supersecrettoken", false).toString())
                 .doesNotContain("supersecrettoken");
+    }
+
+    @Test
+    @DisplayName("probe(vm) never sends Authorization to fallback ports not declared on the JVM")
+    @SuppressWarnings("unchecked")
+    void shouldNotSendAuthorizationToFallbackPorts() throws Exception {
+        VirtualMachine vm = mock(VirtualMachine.class);
+        when(vm.getSystemProperties()).thenReturn(new Properties());
+        when(vm.getAgentProperties()).thenReturn(new Properties());
+
+        HttpClient mockHttpClient = mock(HttpClient.class);
+        HttpResponse<String> unauthorizedResponse = mock(HttpResponse.class);
+        when(unauthorizedResponse.statusCode()).thenReturn(401);
+        when(mockHttpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(unauthorizedResponse);
+
+        ActuatorProbe probe =
+                new ActuatorProbe(mockHttpClient, ActuatorAuth.bearer("secret-tok", false));
+
+        Optional<ActuatorProbe.ProbeResult> result = probe.probe(vm);
+
+        assertThat(result).isEmpty();
+        ArgumentCaptor<HttpRequest> requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(mockHttpClient, atLeastOnce())
+                .send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
+        assertThat(requestCaptor.getAllValues())
+                .allSatisfy(req -> assertThat(req.headers().firstValue("Authorization")).isEmpty());
+    }
+
+    @Test
+    @DisplayName("probe(vm) probes explicit JVM port unauthenticated first, then retries on 401")
+    void shouldSendAuthorizationOnExplicitVmPortAfterChallenge() throws Exception {
+        List<Optional<String>> authHeaders = new CopyOnWriteArrayList<>();
+        HttpServer authServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        authServer.createContext(
+                "/actuator/beans",
+                exchange -> {
+                    String auth = exchange.getRequestHeaders().getFirst("Authorization");
+                    authHeaders.add(Optional.ofNullable(auth));
+                    if ("Bearer secret-tok".equals(auth)) {
+                        byte[] body = BEANS_JSON.getBytes(StandardCharsets.UTF_8);
+                        exchange.sendResponseHeaders(200, body.length);
+                        try (OutputStream os = exchange.getResponseBody()) {
+                            os.write(body);
+                        }
+                    } else {
+                        exchange.sendResponseHeaders(401, -1);
+                        exchange.close();
+                    }
+                });
+        authServer.start();
+        try {
+            int authPort = authServer.getAddress().getPort();
+            VirtualMachine vm = mock(VirtualMachine.class);
+            Properties sysProps = new Properties();
+            sysProps.setProperty("server.port", String.valueOf(authPort));
+            when(vm.getSystemProperties()).thenReturn(sysProps);
+            when(vm.getAgentProperties()).thenReturn(new Properties());
+
+            ActuatorProbe probe = new ActuatorProbe(ActuatorAuth.bearer("secret-tok", false));
+            Optional<ActuatorProbe.ProbeResult> result = probe.probe(vm);
+
+            assertThat(result).isPresent();
+            assertThat(result.get().rawJson()).isEqualTo(BEANS_JSON);
+            assertThat(authHeaders)
+                    .containsExactly(Optional.empty(), Optional.of("Bearer secret-tok"));
+        } finally {
+            authServer.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("probe(vm) omits Authorization on explicit JVM port when unauthenticated succeeds")
+    void shouldOmitAuthorizationWhenExplicitPortIsPublic() throws Exception {
+        VirtualMachine vm = mock(VirtualMachine.class);
+        Properties sysProps = new Properties();
+        sysProps.setProperty(
+                "management.server.port", String.valueOf(server.getAddress().getPort()));
+        when(vm.getSystemProperties()).thenReturn(sysProps);
+        when(vm.getAgentProperties()).thenReturn(new Properties());
+
+        ActuatorProbe probe = new ActuatorProbe(ActuatorAuth.bearer("secret-tok", false));
+        Optional<ActuatorProbe.ProbeResult> result = probe.probe(vm);
+
+        assertThat(result).isPresent();
+        assertThat(result.get().rawJson()).isEqualTo(BEANS_JSON);
+        assertThat(lastAuthHeader.get()).isNull();
     }
 }

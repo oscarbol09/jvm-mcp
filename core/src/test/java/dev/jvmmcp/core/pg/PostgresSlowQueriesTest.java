@@ -26,6 +26,7 @@ class PostgresSlowQueriesTest {
     private PreparedStatement statement;
     private ResultSet extension;
     private ResultSet results;
+    private String jdbcUrl;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -44,9 +45,8 @@ class PostgresSlowQueriesTest {
                 mockConstruction(
                         HikariDataSource.class,
                         (pool, context) -> when(pool.getConnection()).thenReturn(connection));
-        reader =
-                new PostgresSchemaReader(
-                        "jdbc:postgresql://localhost/" + UUID.randomUUID(), null, null);
+        jdbcUrl = "jdbc:postgresql://localhost/" + UUID.randomUUID();
+        reader = new PostgresSchemaReader(jdbcUrl, null, null);
     }
 
     @AfterEach
@@ -56,9 +56,9 @@ class PostgresSlowQueriesTest {
         if (pools != null) {
             var field = PostgresSchemaReader.class.getDeclaredField("DATA_SOURCES");
             field.setAccessible(true);
-            Map<String, HikariDataSource> cache = (Map<String, HikariDataSource>) field.get(null);
+            Map<String, ?> cache = (Map<String, ?>) field.get(null);
             synchronized (cache) {
-                for (HikariDataSource pool : pools.constructed()) cache.values().remove(pool);
+                cache.keySet().removeIf(key -> key.startsWith(jdbcUrl + "|"));
             }
             pools.close();
         }

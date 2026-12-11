@@ -2,6 +2,8 @@ package dev.jvmmcp.server.tool;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Type-safe argument extraction utilities for MCP tool invocations. */
@@ -93,13 +95,17 @@ public final class ToolArgs {
             }
         } else if (val instanceof String s && !s.isBlank()) {
             try {
-                parsed = BigDecimal.valueOf(Integer.parseInt(s.trim()));
+                parsed = new BigDecimal(s.trim());
             } catch (NumberFormatException e) {
                 throw new IllegalArgumentException(
                         "Argument '" + key + "' must be a number, got: " + s);
             }
         } else {
             throw new IllegalArgumentException("Argument '" + key + "' must be a number");
+        }
+        if (parsed.signum() != 0 && parsed.stripTrailingZeros().scale() > 0) {
+            throw new IllegalArgumentException(
+                    "Argument '" + key + "' must be a whole number, got: " + val);
         }
         if (parsed.compareTo(BigDecimal.valueOf(min)) < 0) {
             return min;
@@ -137,5 +143,48 @@ public final class ToolArgs {
             case Float value -> new BigDecimal(value.doubleValue());
             default -> new BigDecimal(number.toString());
         };
+    }
+
+    static Map<String, Object> pidSchema(Integer defaultPid) {
+        Map<String, Object> schema =
+                new LinkedHashMap<>(
+                        Map.of(
+                                "type",
+                                "integer",
+                                "minimum",
+                                1,
+                                "maximum",
+                                Long.MAX_VALUE,
+                                "description",
+                                "Target JVM Process ID"));
+        if (defaultPid != null) {
+            schema.put("default", defaultPid);
+        }
+        return schema;
+    }
+
+    static List<String> requiredPidArguments(Integer defaultPid) {
+        return defaultPid == null ? List.of("pid") : List.of();
+    }
+
+    static long resolvePid(
+            Map<String, Object> args, Integer defaultPid, boolean restrictToDefaultPid) {
+        long pid;
+        if (args != null && args.get("pid") != null) {
+            pid = getPositiveLongArg(args, "pid", true);
+        } else if (defaultPid != null) {
+            pid = getPositiveLongArg(Map.of("pid", defaultPid), "pid", true);
+        } else {
+            pid = getPositiveLongArg(args, "pid", true);
+        }
+
+        if (restrictToDefaultPid && defaultPid != null && pid != defaultPid.longValue()) {
+            throw new IllegalArgumentException(
+                    "Target PID "
+                            + pid
+                            + " is not permitted; server is restricted to PID "
+                            + defaultPid);
+        }
+        return pid;
     }
 }

@@ -186,6 +186,38 @@ class PostgresSchemaReaderValidationTest {
                                 PostgresSchemaReader.validateJdbcUrl(
                                         "jdbc:postgresql://localhost:5432/db?applicationName=100%25"))
                 .doesNotThrowAnyException();
+        assertThatCode(
+                        () ->
+                                PostgresSchemaReader.validateJdbcUrl(
+                                        "jdbc:postgresql://localhost:5432/db?readOnlyMode=always&loginTimeout=5&socketTimeout=10&ssl=true&sslmode=verify-full"))
+                .doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "jdbc:postgresql://localhost:5432/db?passfile=/tmp/.pgpass",
+                "jdbc:postgresql://localhost:5432/db?unknownDangerousParam=secretValue",
+                "jdbc:postgresql://localhost:5432/db?password=hunter2"
+            })
+    @DisplayName("Unlisted JDBC connection parameters are rejected by allowlist")
+    void shouldRejectUnlistedParameters(String url) {
+        assertThatThrownBy(() -> PostgresSchemaReader.validateJdbcUrl(url))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported JDBC connection parameter")
+                .hasMessageNotContaining("secretValue")
+                .hasMessageNotContaining("hunter2");
+    }
+
+    @Test
+    @DisplayName("sslmode=allow is rejected")
+    void shouldRejectSslModeAllow() {
+        assertThatThrownBy(
+                        () ->
+                                PostgresSchemaReader.validateJdbcUrl(
+                                        "jdbc:postgresql://localhost:5432/db?sslmode=allow"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported sslmode value");
     }
 
     @Test

@@ -1,20 +1,29 @@
 package dev.jvmmcp.core.attach;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.sun.tools.attach.AttachNotSupportedException;
 import com.sun.tools.attach.VirtualMachine;
 import com.sun.tools.attach.VirtualMachineDescriptor;
+import dev.jvmmcp.core.model.Framework;
 import dev.jvmmcp.core.model.JvmProcess;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -47,7 +56,8 @@ class JvmAttachServiceTest {
 
         @Test
         @DisplayName(
-                "listJvms should find active JVM processes including the current test runner process")
+                "listJvms should find active JVM processes including the current test runner"
+                        + " process")
         void shouldListRunningJvmsIncludingSelf() {
             List<JvmProcess> jvms = attachService.listJvms();
 
@@ -119,6 +129,51 @@ class JvmAttachServiceTest {
         }
 
         @Test
+        @ResourceLock("os.name")
+        @DisplayName("listJvms falls back cleanly when resolving /proc/<pid>/cwd fails on Linux")
+        void shouldFallbackWhenResolveWorkingDirectoryFailsOnLinux() {
+            String originalOsName = System.getProperty("os.name");
+            System.setProperty("os.name", "Linux");
+            try {
+                long currentPid = 1000L;
+                long targetPid = 99999L;
+
+                ProcessHandle currentProcess = mock(ProcessHandle.class);
+                when(currentProcess.pid()).thenReturn(currentPid);
+
+                JvmAttachService service =
+                        new JvmAttachService(pid -> Optional.empty(), () -> currentProcess);
+
+                VirtualMachineDescriptor descriptor = mock(VirtualMachineDescriptor.class);
+                when(descriptor.id()).thenReturn(String.valueOf(targetPid));
+                when(descriptor.displayName()).thenReturn("com.example.Application");
+
+                try (MockedStatic<VirtualMachine> vmStatic = mockStatic(VirtualMachine.class);
+                        MockedStatic<Files> filesStatic = mockStatic(Files.class)) {
+                    vmStatic.when(VirtualMachine::list).thenReturn(List.of(descriptor));
+                    filesStatic
+                            .when(
+                                    () ->
+                                            Files.isDirectory(
+                                                    org.mockito.ArgumentMatchers.any(Path.class)))
+                            .thenThrow(new SecurityException("denied"));
+
+                    List<JvmProcess> jvms = service.listJvms();
+
+                    assertThat(jvms).hasSize(1);
+                    assertThat(jvms.get(0).pid()).isEqualTo(targetPid);
+                    assertThat(jvms.get(0).framework()).isEqualTo(Framework.PLAIN_JAVA);
+                }
+            } finally {
+                if (originalOsName == null) {
+                    System.clearProperty("os.name");
+                } else {
+                    System.setProperty("os.name", originalOsName);
+                }
+            }
+        }
+
+        @Test
         @DisplayName("should infer a non-self JVM version from its Java executable path")
         void shouldInferNonSelfJavaVersion() {
             long currentPid = 1000L;
@@ -166,18 +221,157 @@ class JvmAttachServiceTest {
         @DisplayName(
                 "should successfully return AttachResult containing a VirtualMachine on valid PID")
         void shouldAttachSuccessfully() {
-            try (org.mockito.MockedStatic<VirtualMachine> vmStatic =
-                    org.mockito.Mockito.mockStatic(VirtualMachine.class)) {
-                vmStatic.when(() -> VirtualMachine.attach("888888")).thenReturn(mockVm);
-                AttachResult result = attachService.attach("888888");
-                assertThat(result.isSuccessful()).isTrue();
-                assertThat(result.virtualMachine()).isPresent();
+            JvmAttachService service =
+                    new JvmAttachService(
+                            ProcessHandle::of,
+                            ProcessHandle::current,
+                            pid -> "888888".equals(pid) ? mockVm : null,
+                            JvmAttachService.DEFAULT_ATTACH_TIMEOUT);
+            AttachResult result = service.attach("888888");
+            assertThat(result.isSuccessful()).isTrue();
+            assertThat(result.virtualMachine()).contains(mockVm);
+        }
+
+        @Test
+        @DisplayName(
+                "should time out when attach hangs and detach late VirtualMachine on completion")
+        void shouldTimeOutWhenAttachHangsAndDetachLateVm() throws Exception {
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch detached = new CountDownLatch(1);
+            doAnswer(
+                            invocation -> {
+                                detached.countDown();
+                                return null;
+                            })
+                    .when(mockVm)
+                    .detach();
+
+            JvmAttachService service =
+                    new JvmAttachService(
+                            pid -> Optional.empty(),
+                            ProcessHandle::current,
+                            pid -> {
+                                started.countDown();
+                                while (true) {
+                                    try {
+                                        release.await();
+                                        break;
+                                    } catch (InterruptedException ignored) {
+                                        // Simulate an uninterruptible native attach call.
+                                    }
+                                }
+                                return mockVm;
+                            },
+                            Duration.ofMillis(100));
+
+            try {
+                AttachResult result = service.attach("888888");
+
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(result.isSuccessful()).isFalse();
+                assertThat(result.status()).isEqualTo(AttachStatus.GENERIC_ERROR);
+                assertThat(result.message()).contains("Timed out");
+                verify(mockVm, never()).detach();
+
+                release.countDown();
+                assertThat(detached.await(5, TimeUnit.SECONDS)).isTrue();
+                verify(mockVm).detach();
+            } finally {
+                release.countDown();
             }
         }
 
         @Test
         @DisplayName(
-                "should reject cross-user attachment when target process user differs from current user")
+                "should restore interrupt flag and detach late VirtualMachine when interrupted")
+        void shouldDetachLateVmWhenInterruptedEvenIfDetachFails() throws Exception {
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            CountDownLatch detached = new CountDownLatch(1);
+            doAnswer(
+                            invocation -> {
+                                detached.countDown();
+                                throw new IOException("late detach failed");
+                            })
+                    .when(mockVm)
+                    .detach();
+
+            JvmAttachService service =
+                    new JvmAttachService(
+                            pid -> Optional.empty(),
+                            ProcessHandle::current,
+                            pid -> {
+                                started.countDown();
+                                while (true) {
+                                    try {
+                                        release.await();
+                                        break;
+                                    } catch (InterruptedException ignored) {
+                                        // Simulate an uninterruptible native attach call.
+                                    }
+                                }
+                                return mockVm;
+                            },
+                            Duration.ofSeconds(10));
+
+            CompletableFuture<AttachResult> resultFuture = new CompletableFuture<>();
+            CompletableFuture<Boolean> interruptedFuture = new CompletableFuture<>();
+            Thread caller =
+                    Thread.ofVirtual()
+                            .start(
+                                    () -> {
+                                        try {
+                                            resultFuture.complete(service.attach("888888"));
+                                        } finally {
+                                            interruptedFuture.complete(
+                                                    Thread.currentThread().isInterrupted());
+                                        }
+                                    });
+
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                caller.interrupt();
+
+                AttachResult result = resultFuture.get(5, TimeUnit.SECONDS);
+                assertThat(result.isSuccessful()).isFalse();
+                assertThat(result.status()).isEqualTo(AttachStatus.GENERIC_ERROR);
+                assertThat(result.message()).contains("Interrupted");
+                assertThat(interruptedFuture.get(5, TimeUnit.SECONDS)).isTrue();
+                verify(mockVm, never()).detach();
+
+                release.countDown();
+                assertThat(detached.await(5, TimeUnit.SECONDS)).isTrue();
+                verify(mockVm).detach();
+            } finally {
+                release.countDown();
+                caller.interrupt();
+                caller.join(5000);
+            }
+        }
+
+        @Test
+        @DisplayName("should map checked exceptions thrown by AttachFunction")
+        void shouldMapExceptionsFromAttachFunction() {
+            JvmAttachService service =
+                    new JvmAttachService(
+                            pid -> Optional.empty(),
+                            ProcessHandle::current,
+                            pid -> {
+                                throw new AttachNotSupportedException(
+                                        "Different container namespace");
+                            },
+                            Duration.ofSeconds(1));
+
+            AttachResult result = service.attach("888888");
+            assertThat(result.isSuccessful()).isFalse();
+            assertThat(result.status()).isEqualTo(AttachStatus.UNSUPPORTED_NAMESPACE);
+        }
+
+        @Test
+        @DisplayName(
+                "should reject cross-user attachment when target process user differs from current"
+                        + " user")
         void shouldRejectCrossUserAttachmentWhenTargetUserDiffers() {
             ProcessHandle targetProcess = mock(ProcessHandle.class);
             ProcessHandle.Info targetInfo = mock(ProcessHandle.Info.class);
@@ -207,7 +401,8 @@ class JvmAttachServiceTest {
             assertThat(result.status()).isEqualTo(AttachStatus.PERMISSION_DENIED);
             assertThat(result.message())
                     .contains(
-                            "Target JVM process is owned by a different user (other-user). Cross-user attachment is prohibited.");
+                            "Target JVM process is owned by a different user (other-user)."
+                                    + " Cross-user attachment is prohibited.");
         }
 
         @Test
@@ -284,7 +479,8 @@ class JvmAttachServiceTest {
 
         @Test
         @DisplayName(
-                "should handle non-existent PIDs gracefully and return PROCESS_NOT_FOUND or GENERIC_ERROR status")
+                "should handle non-existent PIDs gracefully and return PROCESS_NOT_FOUND or"
+                        + " GENERIC_ERROR status")
         void shouldHandleNonExistentPidGracefully() {
             String nonExistentPid = "999999999";
             AttachResult result = attachService.attach(nonExistentPid);
@@ -348,7 +544,8 @@ class JvmAttachServiceTest {
 
         @Test
         @DisplayName(
-                "categorizes AttachNotSupportedException and IOException into domain-specific AttachStatus")
+                "categorizes AttachNotSupportedException and IOException into domain-specific"
+                        + " AttachStatus")
         void shouldMapAllAttachExceptions() {
             AttachResult nsResult =
                     attachService.mapAttachException(
@@ -431,7 +628,8 @@ class JvmAttachServiceTest {
                     .isEqualTo("com.acme.Main");
             assertThat(
                             attachService.extractMainClass(
-                                    "com.acme.Main --spring.config.additional-location=file:/conf.jar x"))
+                                    "com.acme.Main"
+                                            + " --spring.config.additional-location=file:/conf.jar x"))
                     .isEqualTo("com.acme.Main");
         }
 
@@ -446,7 +644,8 @@ class JvmAttachServiceTest {
 
         @Test
         @DisplayName(
-                "extractMainClass reports the module/Main descriptor of a modular launch, not the flag")
+                "extractMainClass reports the module/Main descriptor of a modular launch, not the"
+                        + " flag")
         void shouldExtractMainClassOfModularLaunch() {
             assertThat(attachService.extractMainClass("-m my.module/com.foo.Main"))
                     .isEqualTo("my.module/com.foo.Main");
@@ -466,7 +665,8 @@ class JvmAttachServiceTest {
             "/opt/jre1.8.0_382/bin/java, 1.8.0_382",
             "/opt/jdk-21.0.12.101-hotspot/bin/java, 21.0.12.101",
             "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java, 21",
-            "/Library/Java/JavaVirtualMachines/corretto-17.0.10.jdk/Contents/Home/bin/java, 17.0.10",
+            "/Library/Java/JavaVirtualMachines/corretto-17.0.10.jdk/Contents/Home/bin/java,"
+                    + " 17.0.10",
             "/Users/dev/.sdkman/candidates/java/21.0.2-tem/bin/java, 21.0.2",
             "/Users/dev/.sdkman/candidates/java/17.0.10-amzn/bin/java, 17.0.10",
             "/Users/dev/.asdf/installs/java/adoptopenjdk-21.0.2/bin/java, 21.0.2",
@@ -523,15 +723,18 @@ class JvmAttachServiceTest {
         @Test
         @DisplayName("attach should still use the Attach API for other processes")
         void shouldUseAttachApiForOtherPids() {
-            try (MockedStatic<VirtualMachine> vmStatic = mockStatic(VirtualMachine.class)) {
-                VirtualMachine targetVm = mock(VirtualMachine.class);
-                vmStatic.when(() -> VirtualMachine.attach("999999")).thenReturn(targetVm);
+            VirtualMachine targetVm = mock(VirtualMachine.class);
+            JvmAttachService service =
+                    new JvmAttachService(
+                            ProcessHandle::of,
+                            ProcessHandle::current,
+                            pid -> "999999".equals(pid) ? targetVm : null,
+                            JvmAttachService.DEFAULT_ATTACH_TIMEOUT);
 
-                AttachResult result = attachService.attach("999999");
+            AttachResult result = service.attach("999999");
 
-                assertThat(result.isSuccessful()).isTrue();
-                assertThat(result.virtualMachine()).contains(targetVm);
-            }
+            assertThat(result.isSuccessful()).isTrue();
+            assertThat(result.virtualMachine()).contains(targetVm);
         }
     }
 }

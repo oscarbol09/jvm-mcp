@@ -80,12 +80,10 @@ public class PostgresMissingIndexesTest {
     private void removeConstructedPoolsFromCache() throws Exception {
         var field = PostgresSchemaReader.class.getDeclaredField("DATA_SOURCES");
         field.setAccessible(true);
-        Map<String, HikariDataSource> cache = (Map<String, HikariDataSource>) field.get(null);
+        Map<String, ?> cache = (Map<String, ?>) field.get(null);
 
         synchronized (cache) {
-            for (HikariDataSource pool : pools.constructed()) {
-                cache.values().remove(pool);
-            }
+            cache.keySet().removeIf(key -> key.startsWith(jdbcUrl + "|"));
         }
     }
 

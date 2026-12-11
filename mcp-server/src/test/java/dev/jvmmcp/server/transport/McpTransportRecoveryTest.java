@@ -48,17 +48,37 @@ class McpTransportRecoveryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"null", "true", "42"})
+    @ValueSource(strings = {"null", "true", "42", "\"req-1\"", "[1,2]"})
     void serializationFallbackNormalizesResponseIds(String id) {
         try (ToolRegistry registry = new ToolRegistry()) {
+            Object parsedId = SimpleJson.parse(id);
             Map<String, Object> response = new LinkedHashMap<>();
-            response.put("id", SimpleJson.parse(id));
+            response.put("id", parsedId);
             response.put("result", response);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             new McpTransport(new McpDispatcher(registry))
                     .sendResponse(new PrintStream(out), response);
             assertThat(frames(out)).hasSize(1);
-            assertThat(frames(out).getFirst()).containsEntry("id", id.equals("42") ? 42 : null);
+            Object expectedId =
+                    parsedId instanceof String || parsedId instanceof Number ? parsedId : null;
+            assertThat(frames(out).getFirst()).containsEntry("id", expectedId);
+            assertThat(frames(out).getFirst().get("error"))
+                    .isEqualTo(Map.of("code", -32603, "message", "Internal error"));
+        }
+    }
+
+    @Test
+    void serializationFallbackHandlesNonMapResponse() {
+        try (ToolRegistry registry = new ToolRegistry()) {
+            Object nested = "value";
+            for (int i = 0; i < 110; i++) {
+                nested = List.of(nested);
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            new McpTransport(new McpDispatcher(registry))
+                    .sendResponse(new PrintStream(out), nested);
+            assertThat(frames(out)).hasSize(1);
+            assertThat(frames(out).getFirst()).containsEntry("id", null);
             assertThat(frames(out).getFirst().get("error"))
                     .isEqualTo(Map.of("code", -32603, "message", "Internal error"));
         }
@@ -149,8 +169,13 @@ class McpTransportRecoveryTest {
             strings = {
                 "{",
                 "[]",
+                "[{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}]",
+                "42",
                 "{\"jsonrpc\":\"2.0\",\"id\":true,\"method\":\"ping\"}",
                 "{\"id\":4}",
+                "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":123}",
+                "{\"jsonrpc\":\"2.0\",\"id\":6}",
+                "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"   \"}",
                 "{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}"
             })
     void preservesProtocolClassificationWhenDispatchFails(String request) {
@@ -176,6 +201,35 @@ class McpTransportRecoveryTest {
                 assertThat(((Map<?, ?>) frames(out).getFirst().get("error")).get("code"))
                         .isEqualTo(((Map<?, ?>) expected.get().get("error")).get("code"));
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "[123]",
+                "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]",
+                "[{\"jsonrpc\":\"1.0\",\"method\":\"ping\"}]",
+                "[{\"jsonrpc\":\"2.0\",\"method\":123}]",
+                "[{\"jsonrpc\":\"2.0\",\"method\":\"   \"}]",
+                "[{\"jsonrpc\":\"2.0\",\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}]"
+            })
+    void recoversWithInternalErrorForNonNotificationBatches(String request) {
+        try (ToolRegistry registry = new ToolRegistry()) {
+            McpDispatcher failing =
+                    new McpDispatcher(registry) {
+                        @Override
+                        public Optional<Object> dispatch(String line) {
+                            throw new IllegalStateException("batch fault");
+                        }
+                    };
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            new McpTransport(failing).start(input(request), out);
+            assertThat(frames(out)).hasSize(1);
+            assertThat(frames(out).getFirst()).containsEntry("id", null);
+            assertThat(frames(out).getFirst().get("error"))
+                    .isEqualTo(Map.of("code", -32603, "message", "Internal error"));
+            assertThat(out.toString()).doesNotContain("batch fault");
         }
     }
 

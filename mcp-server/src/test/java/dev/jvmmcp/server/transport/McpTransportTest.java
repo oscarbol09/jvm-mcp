@@ -1,6 +1,11 @@
 package dev.jvmmcp.server.transport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import dev.jvmmcp.server.protocol.McpDispatcher;
 import dev.jvmmcp.server.tool.ToolRegistry;
@@ -8,9 +13,13 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -244,5 +253,74 @@ class McpTransportTest {
         assertThat(output)
                 .contains("-32603", "\"id\":1", "\"id\":2", "\"result\":{}")
                 .doesNotContain("missing native library");
+    }
+
+    @Test
+    @DisplayName("start reuses UTF-8 PrintStream passed as OutputStream")
+    void testStartReusesUtf8PrintStream() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry);
+        McpTransport transport = new McpTransport(dispatcher);
+
+        ByteArrayInputStream in =
+                new ByteArrayInputStream(
+                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+                                .getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        OutputStream utf8PrintStream = new PrintStream(out, true, StandardCharsets.UTF_8);
+
+        int exitCode = transport.start(in, utf8PrintStream);
+        assertThat(exitCode).isZero();
+        assertThat(out.toString(StandardCharsets.UTF_8).trim()).contains("\"result\":{}");
+    }
+
+    @Test
+    @DisplayName("start skips blank lines containing spaces, tabs, and carriage returns")
+    void testStartSkipsJsonBlankWhitespaceVariants() {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry);
+        McpTransport transport = new McpTransport(dispatcher);
+
+        String input = "\t  \n\r\r\n \t\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
+        ByteArrayInputStream in = new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        int exitCode = transport.start(in, out);
+        assertThat(exitCode).isZero();
+        String[] lines = out.toString(StandardCharsets.UTF_8).trim().split("\\R");
+        assertThat(lines).hasSize(1);
+        assertThat(lines[0]).contains("\"id\":1", "\"result\":{}");
+    }
+
+    @Test
+    @DisplayName("start with customExecutor executes requests without shutting down the executor")
+    void testStartWithCustomExecutorDoesNotShutDownExecutor() throws Exception {
+        ToolRegistry registry = new ToolRegistry();
+        McpDispatcher dispatcher = new McpDispatcher(registry);
+        ExecutorService delegate = Executors.newSingleThreadExecutor();
+        ExecutorService customExecutor = spy(delegate);
+        try {
+            McpTransport transport = new McpTransport(dispatcher, customExecutor);
+            String input =
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"
+                            + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+            ByteArrayInputStream in =
+                    new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+            int exitCode = transport.start(in, out);
+            assertThat(exitCode).isZero();
+            verify(customExecutor, never()).shutdown();
+            verify(customExecutor, never()).shutdownNow();
+            verify(customExecutor, never()).awaitTermination(anyLong(), any());
+
+            // Drain submitted tasks before asserting output frames.
+            delegate.shutdown();
+            delegate.awaitTermination(5, TimeUnit.SECONDS);
+            assertThat(out.toString(StandardCharsets.UTF_8))
+                    .contains("\"id\":1", "\"id\":2", "\"result\":{}");
+        } finally {
+            delegate.shutdownNow();
+        }
     }
 }
