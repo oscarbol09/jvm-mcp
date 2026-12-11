@@ -717,17 +717,23 @@ class ServeCommandTest {
             String[] lines = out.toString(StandardCharsets.UTF_8).trim().split("\\R");
             assertThat(lines).hasSize(3);
 
-            Map<String, Object> listResult = asMap(SimpleJson.parseObject(lines[0]).get("result"));
+            Map<Integer, Map<String, Object>> responsesById = new java.util.HashMap<>();
+            for (String line : lines) {
+                Map<String, Object> frame = SimpleJson.parseObject(line);
+                responsesById.put(((Number) frame.get("id")).intValue(), frame);
+            }
+            assertThat(responsesById).containsOnlyKeys(1, 2, 3);
+
+            Map<String, Object> listResult = asMap(responsesById.get(1).get("result"));
             String jvmsJson = asListOfMaps(listResult.get("content")).get(0).get("text").toString();
             assertThat(jvmsJson).contains("AllowedApp").doesNotContain("OtherApp");
 
-            Map<String, Object> memoryResult =
-                    asMap(SimpleJson.parseObject(lines[1]).get("result"));
+            Map<String, Object> memoryResult = asMap(responsesById.get(2).get("result"));
             assertThat(memoryResult.get("isError")).isEqualTo(true);
             assertThat(asListOfMaps(memoryResult.get("content")).get(0).get("text").toString())
                     .contains("Target PID 200 is not permitted; server is restricted to PID 100");
 
-            Map<String, Object> beansResult = asMap(SimpleJson.parseObject(lines[2]).get("result"));
+            Map<String, Object> beansResult = asMap(responsesById.get(3).get("result"));
             assertThat(beansResult.get("isError")).isEqualTo(true);
             assertThat(asListOfMaps(beansResult.get("content")).get(0).get("text").toString())
                     .contains("Target PID 200 is not permitted; server is restricted to PID 100");
