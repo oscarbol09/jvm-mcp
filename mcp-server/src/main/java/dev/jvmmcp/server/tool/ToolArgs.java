@@ -145,7 +145,7 @@ public final class ToolArgs {
         };
     }
 
-    static Map<String, Object> pidSchema(Integer defaultPid) {
+    static Map<String, Object> pidSchema(Long defaultPid) {
         Map<String, Object> schema =
                 new LinkedHashMap<>(
                         Map.of(
@@ -163,12 +163,12 @@ public final class ToolArgs {
         return schema;
     }
 
-    static List<String> requiredPidArguments(Integer defaultPid) {
+    static List<String> requiredPidArguments(Long defaultPid) {
         return defaultPid == null ? List.of("pid") : List.of();
     }
 
     static long resolvePid(
-            Map<String, Object> args, Integer defaultPid, boolean restrictToDefaultPid) {
+            Map<String, Object> args, Long defaultPid, boolean restrictToDefaultPid) {
         long pid;
         if (args != null && args.get("pid") != null) {
             pid = getPositiveLongArg(args, "pid", true);

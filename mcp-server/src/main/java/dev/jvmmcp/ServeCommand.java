@@ -13,6 +13,7 @@ import dev.jvmmcp.server.tool.ToolRegistry;
 import dev.jvmmcp.server.transport.McpTransport;
 import java.io.InputStream;
 import java.util.concurrent.Callable;
+import java.util.function.Supplier;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -33,7 +34,7 @@ public class ServeCommand implements Callable<Integer> {
     boolean useSpring;
 
     @Option(names = "--attach", description = "Target PID to attach explicitly before serving")
-    Integer targetPid;
+    Long targetPid;
 
     @Option(
             names = "--restrict-pid",
@@ -52,6 +53,8 @@ public class ServeCommand implements Callable<Integer> {
 
     private final JvmAttachService attachService;
     private final InputStream inStream;
+    private final Supplier<ToolRegistry> registryFactory;
+    private final Runtime runtime;
     static InputStream testInStream = null;
 
     public ServeCommand() {
@@ -63,8 +66,18 @@ public class ServeCommand implements Callable<Integer> {
     }
 
     public ServeCommand(JvmAttachService attachService, InputStream inStream) {
+        this(attachService, inStream, ToolRegistry::new, Runtime.getRuntime());
+    }
+
+    ServeCommand(
+            JvmAttachService attachService,
+            InputStream inStream,
+            Supplier<ToolRegistry> registryFactory,
+            Runtime runtime) {
         this.attachService = attachService;
         this.inStream = inStream;
+        this.registryFactory = registryFactory;
+        this.runtime = runtime;
     }
 
     @Override
@@ -90,6 +103,19 @@ public class ServeCommand implements Callable<Integer> {
             return 1;
         }
 
+        if (targetPid != null && targetPid <= 0) {
+            System.err.println("[jvm-mcp] Error: A valid target PID must be specified.");
+            return 1;
+        }
+        if (actuatorUrl != null) {
+            try {
+                ActuatorClient.validateBaseUrl(actuatorUrl);
+            } catch (IllegalArgumentException e) {
+                System.err.println("[jvm-mcp] Invalid --actuator URL: " + e.getMessage());
+                return 1;
+            }
+        }
+
         if (targetPid != null) {
             AttachResult result = attachService.attach(String.valueOf(targetPid));
 
@@ -109,7 +135,12 @@ public class ServeCommand implements Callable<Integer> {
 
         System.err.println("[jvm-mcp] Starting server via transport: " + transport + "...");
 
-        try (ToolRegistry registry = new ToolRegistry()) {
+        ToolRegistry registry = registryFactory.get();
+        Thread shutdownHook = new Thread(registry::close, "jvm-mcp-shutdown");
+        boolean hookRegistered = false;
+        try (registry) {
+            runtime.addShutdownHook(shutdownHook);
+            hookRegistered = true;
             registry.register(
                     JvmDiagnosticToolHandler.withDefaultPid(attachService, targetPid, restrictPid));
             registry.register(
@@ -125,6 +156,14 @@ public class ServeCommand implements Callable<Integer> {
                     inStream != null ? inStream : (testInStream != null ? testInStream : System.in);
 
             return new McpTransport(new McpDispatcher(registry)).start(in, System.out);
+        } finally {
+            if (hookRegistered) {
+                try {
+                    runtime.removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException ignored) {
+                    // Shutdown has already started; the registered hook owns cleanup too.
+                }
+            }
         }
     }
 }

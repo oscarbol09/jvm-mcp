@@ -786,7 +786,7 @@ class SpringBeansToolHandlerTest {
         when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
 
         SpringBeansToolHandler handler =
-                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123);
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123L);
 
         assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of()))
                 .isInstanceOf(IllegalStateException.class)
@@ -801,7 +801,7 @@ class SpringBeansToolHandlerTest {
         when(mockAttachService.attach("456")).thenReturn(AttachResult.processNotFound("456"));
 
         SpringBeansToolHandler handler =
-                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123);
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123L);
 
         assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of("pid", 456)))
                 .isInstanceOf(IllegalStateException.class)
@@ -849,7 +849,7 @@ class SpringBeansToolHandlerTest {
         when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
 
         SpringBeansToolHandler handler =
-                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123);
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123L);
 
         Map<String, Object> args = new HashMap<>();
         args.put("pid", null);
@@ -880,7 +880,7 @@ class SpringBeansToolHandlerTest {
             "restrictToDefaultPid rejects different target PID on list_spring_beans and get_bean_detail")
     void testRestrictPidRejectsOtherPids() {
         SpringBeansToolHandler handler =
-                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123, true);
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123L, true);
 
         assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of("pid", 456)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -903,7 +903,7 @@ class SpringBeansToolHandlerTest {
         when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
 
         SpringBeansToolHandler handler =
-                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123, true);
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, 123L, true);
 
         assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of()))
                 .isInstanceOf(IllegalStateException.class)
@@ -927,5 +927,21 @@ class SpringBeansToolHandlerTest {
                         () -> SpringBeansToolHandler.withDefaultPid(mockAttachService, null, true))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("defaultPid");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {2147483648L, Long.MAX_VALUE})
+    void shouldPreserveLargeDefaultPidAndRestrictions(long pid) {
+        when(mockAttachService.attach(Long.toString(pid)))
+                .thenReturn(AttachResult.processNotFound(Long.toString(pid)));
+        SpringBeansToolHandler handler =
+                SpringBeansToolHandler.withDefaultPid(mockAttachService, pid, true);
+        assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(Long.toString(pid));
+        verify(mockAttachService).attach(Long.toString(pid));
+        assertThatThrownBy(() -> handler.execute("list_spring_beans", Map.of("pid", 1L)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not permitted");
     }
 }
