@@ -281,6 +281,15 @@ jvm-mcp actuator --url "http://localhost:8080" metrics
 jvm-mcp serve [--attach <pid>] [--restrict-pid] [--actuator <url>] [--pg <url>]
 ```
 
+`serve --attach` accepts positive PIDs up to `Long.MAX_VALUE` and validates the
+attachment before starting. A supplied `--actuator` URL is validated at startup
+using the same HTTP(S) and localhost/literal-loopback checks as Actuator tools;
+validation does not require the endpoint to be reachable. Nonpositive PIDs or
+rejected URLs exit with code 1 before serving; malformed or overflowing PID arguments return
+Picocli usage exit code 2. JVM shutdown closes the tool registry, allowing
+active tool executions the existing bounded shutdown grace period. Normal exits
+unregister the shutdown hook.
+
 The memory pressure summary reports heap and Metaspace/Class Space utilization
 separately. The pressure level follows the most saturated bounded pool, so a
 critical Metaspace reading remains visible even when heap utilization is low.

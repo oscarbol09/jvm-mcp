@@ -598,7 +598,7 @@ class JvmDiagnosticToolHandlerTest {
         when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
 
         JvmDiagnosticToolHandler handler =
-                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123);
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123L);
 
         assertThatThrownBy(() -> handler.execute("get_memory_summary", Map.of()))
                 .isInstanceOf(IllegalStateException.class)
@@ -613,7 +613,7 @@ class JvmDiagnosticToolHandlerTest {
         when(mockAttachService.attach("456")).thenReturn(AttachResult.processNotFound("456"));
 
         JvmDiagnosticToolHandler handler =
-                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123);
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123L);
 
         assertThatThrownBy(() -> handler.execute("get_memory_summary", Map.of("pid", 456)))
                 .isInstanceOf(IllegalStateException.class)
@@ -628,7 +628,7 @@ class JvmDiagnosticToolHandlerTest {
         when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
 
         JvmDiagnosticToolHandler handler =
-                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123);
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123L);
 
         Map<String, Object> args = new HashMap<>();
         args.put("pid", null);
@@ -666,7 +666,7 @@ class JvmDiagnosticToolHandlerTest {
     @DisplayName("restrictToDefaultPid rejects any different target PID before attaching")
     void testRestrictPidRejectsOtherPids(String toolName) {
         JvmDiagnosticToolHandler handler =
-                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123, true);
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123L, true);
 
         assertThatThrownBy(() -> handler.execute(toolName, Map.of("pid", 456)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -681,7 +681,7 @@ class JvmDiagnosticToolHandlerTest {
         when(mockAttachService.attach("123")).thenReturn(AttachResult.processNotFound("123"));
 
         JvmDiagnosticToolHandler handler =
-                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123, true);
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123L, true);
 
         assertThatThrownBy(() -> handler.execute("get_memory_summary", Map.of()))
                 .isInstanceOf(IllegalStateException.class)
@@ -715,7 +715,7 @@ class JvmDiagnosticToolHandlerTest {
                                         true)));
 
         JvmDiagnosticToolHandler restricted =
-                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123, true);
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123L, true);
         Map<String, Object> restrictedResult = restricted.execute("list_jvms", Map.of());
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> restrictedContent =
@@ -724,7 +724,7 @@ class JvmDiagnosticToolHandlerTest {
         assertThat(restrictedJson).contains("AllowedApp").doesNotContain("OtherApp");
 
         JvmDiagnosticToolHandler unrestricted =
-                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123);
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, 123L);
         Map<String, Object> unrestrictedResult = unrestricted.execute("list_jvms", Map.of());
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> unrestrictedContent =
@@ -773,5 +773,21 @@ class JvmDiagnosticToolHandlerTest {
                                         mockAttachService, null, true))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("defaultPid");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {2147483648L, Long.MAX_VALUE})
+    void shouldPreserveLargeDefaultPidAndRestrictions(long pid) {
+        when(mockAttachService.attach(Long.toString(pid)))
+                .thenReturn(AttachResult.processNotFound(Long.toString(pid)));
+        JvmDiagnosticToolHandler handler =
+                JvmDiagnosticToolHandler.withDefaultPid(mockAttachService, pid, true);
+        assertThatThrownBy(() -> handler.execute("get_memory_summary", Map.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(Long.toString(pid));
+        verify(mockAttachService).attach(Long.toString(pid));
+        assertThatThrownBy(() -> handler.execute("get_memory_summary", Map.of("pid", 1L)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("not permitted");
     }
 }

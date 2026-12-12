@@ -32,7 +32,7 @@ class ToolSchemaContractTest {
                     "list_spring_beans",
                     "get_bean_detail");
 
-    private ToolRegistry registry(Integer pid, String url) {
+    private ToolRegistry registry(Long pid, String url) {
         ToolRegistry registry = new ToolRegistry();
         JvmAttachService attach = new JvmAttachService();
         registry.register(JvmDiagnosticToolHandler.withDefaultPid(attach, pid));
@@ -92,7 +92,7 @@ class ToolSchemaContractTest {
 
     @Test
     void configuredDefaultsPreserveRequiredArguments() {
-        for (Integer pid : new Integer[] {null, 123}) {
+        for (Long pid : new Long[] {null, 123L, 2147483648L, Long.MAX_VALUE}) {
             try (ToolRegistry registry =
                     registry(pid, pid == null ? null : "http://localhost:8080")) {
                 for (Map<String, Object> tool : registry.getToolsList()) {

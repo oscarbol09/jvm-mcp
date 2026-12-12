@@ -46,14 +46,14 @@ public class ActuatorClient {
     public ActuatorClient(String baseUrl, ActuatorAuth auth) {
         this.auth = auth == null ? ActuatorAuth.NONE : auth;
         this.hostResolver = InetAddress::getAllByName;
-        this.baseUrl = normalizeBaseUrl(baseUrl);
+        this.baseUrl = normalizeBaseUrl(baseUrl, this.hostResolver);
         this.httpClient = buildHttpClient(this.auth);
     }
 
     public ActuatorClient(String baseUrl, ActuatorAuth auth, HttpClient httpClient) {
         this.auth = auth == null ? ActuatorAuth.NONE : auth;
         this.hostResolver = InetAddress::getAllByName;
-        this.baseUrl = normalizeBaseUrl(baseUrl);
+        this.baseUrl = normalizeBaseUrl(baseUrl, this.hostResolver);
         this.httpClient = httpClient;
     }
 
@@ -61,11 +61,16 @@ public class ActuatorClient {
             String baseUrl, ActuatorAuth auth, HttpClient httpClient, HostResolver hostResolver) {
         this.auth = auth == null ? ActuatorAuth.NONE : auth;
         this.hostResolver = Objects.requireNonNull(hostResolver, "hostResolver");
-        this.baseUrl = normalizeBaseUrl(baseUrl);
+        this.baseUrl = normalizeBaseUrl(baseUrl, this.hostResolver);
         this.httpClient = httpClient;
     }
 
-    private String normalizeBaseUrl(String url) {
+    /** Validates a base URL without creating an HTTP client or contacting the endpoint. */
+    public static void validateBaseUrl(String url) {
+        normalizeBaseUrl(url, InetAddress::getAllByName);
+    }
+
+    private static String normalizeBaseUrl(String url, HostResolver hostResolver) {
         if (url == null || url.isBlank()) {
             throw new IllegalArgumentException("Actuator base URL must not be blank");
         }
@@ -101,6 +106,9 @@ public class ActuatorClient {
             throw new IllegalArgumentException("SSRF Protection: Malformed or missing host in URL");
         }
 
+        if (uri.getPort() > 65535) {
+            throw new IllegalArgumentException("Actuator URL port must not exceed 65535");
+        }
         validateLoopbackTarget(host, hostResolver);
         return trimmed.replaceAll("/+$", "");
     }

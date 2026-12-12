@@ -866,4 +866,29 @@ class ActuatorClientTest {
                 .hasMessageContaining("Too many metrics")
                 .hasMessageContaining("50");
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://localhost:1", "http://127.0.0.1/app///", "https://[::1]:1"})
+    void validatesBaseUrlWithoutHttpClient(String url) {
+        ActuatorClient.validateBaseUrl(url);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "",
+                "http://example.com",
+                "http://localhost:65536",
+                "http://127.0.0.1:2147483647",
+                "file:///tmp/test",
+                "http://user:secret@localhost",
+                "http://localhost?token=secret",
+                "http://localhost#secret",
+                "http://user:secret@localhost/bad path"
+            })
+    void rejectsInvalidBaseUrlWithoutExposingCredentials(String url) {
+        assertThatThrownBy(() -> ActuatorClient.validateBaseUrl(url))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageNotContaining("secret");
+    }
 }
