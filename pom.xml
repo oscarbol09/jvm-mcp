@@ -221,6 +221,11 @@
                             <param>dev.jvmmcp.core.pg.PostgresSchemaReader</param>
                         </excludedClasses>
                         <threads>4</threads>
+                        <!-- Pitest already passes EnableDynamicAgentLoading via jvmArgs
+                             below. Do not copy Surefire's argLine: its @{argLine}
+                             JaCoCo placeholder cannot be expanded by a standalone
+                             Pitest run and is treated as a missing argfile. -->
+                        <parseSurefireArgLine>false</parseSurefireArgLine>
                         <mutationThreshold>70</mutationThreshold>
                         <jvmArgs>
                             <param>-XX:+EnableDynamicAgentLoading</param>
