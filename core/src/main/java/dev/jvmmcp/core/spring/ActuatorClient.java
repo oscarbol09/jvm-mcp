@@ -319,8 +319,10 @@ public class ActuatorClient {
         try {
             HttpRequest request = newRequest(targetUrl).GET().build();
             HttpResponse<String> response =
-                    httpClient.send(
-                            request, HttpPayloadHandlers.limitingStringHandler(MAX_PAYLOAD_SIZE));
+                    HttpPayloadHandlers.sendWithDeadline(
+                            httpClient,
+                            request,
+                            HttpPayloadHandlers.limitingStringHandler(MAX_PAYLOAD_SIZE));
 
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
                 return response.body() != null ? response.body() : "{}";
