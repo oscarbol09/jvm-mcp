@@ -34,7 +34,7 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
 
     private final JvmAttachService attachService;
     private final JmxConnector jmxConnector;
-    private final Integer defaultPid;
+    private final Long defaultPid;
     private final boolean restrictToDefaultPid;
 
     public JvmDiagnosticToolHandler() {
@@ -52,7 +52,7 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
     JvmDiagnosticToolHandler(
             JvmAttachService attachService,
             JmxConnector jmxConnector,
-            Integer defaultPid,
+            Long defaultPid,
             boolean restrictToDefaultPid) {
         if (restrictToDefaultPid && defaultPid == null) {
             throw new IllegalArgumentException(
@@ -65,12 +65,12 @@ public class JvmDiagnosticToolHandler implements ToolHandler {
     }
 
     public static JvmDiagnosticToolHandler withDefaultPid(
-            JvmAttachService attachService, Integer defaultPid) {
+            JvmAttachService attachService, Long defaultPid) {
         return withDefaultPid(attachService, defaultPid, false);
     }
 
     public static JvmDiagnosticToolHandler withDefaultPid(
-            JvmAttachService attachService, Integer defaultPid, boolean restrictToDefaultPid) {
+            JvmAttachService attachService, Long defaultPid, boolean restrictToDefaultPid) {
         return new JvmDiagnosticToolHandler(
                 attachService, defaultJmxConnector(), defaultPid, restrictToDefaultPid);
     }

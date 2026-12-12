@@ -34,7 +34,7 @@ public class SpringBeansToolHandler implements ToolHandler {
     private final JvmAttachService attachService;
     private final SpringBeansClient beansClient;
     private final JmxConnector jmxConnector;
-    private final Integer defaultPid;
+    private final Long defaultPid;
     private final boolean restrictToDefaultPid;
 
     public SpringBeansToolHandler() {
@@ -60,7 +60,7 @@ public class SpringBeansToolHandler implements ToolHandler {
             JvmAttachService attachService,
             SpringBeansClient beansClient,
             JmxConnector jmxConnector,
-            Integer defaultPid,
+            Long defaultPid,
             boolean restrictToDefaultPid) {
         if (restrictToDefaultPid && defaultPid == null) {
             throw new IllegalArgumentException(
@@ -74,12 +74,12 @@ public class SpringBeansToolHandler implements ToolHandler {
     }
 
     public static SpringBeansToolHandler withDefaultPid(
-            JvmAttachService attachService, Integer defaultPid) {
+            JvmAttachService attachService, Long defaultPid) {
         return withDefaultPid(attachService, defaultPid, false);
     }
 
     public static SpringBeansToolHandler withDefaultPid(
-            JvmAttachService attachService, Integer defaultPid, boolean restrictToDefaultPid) {
+            JvmAttachService attachService, Long defaultPid, boolean restrictToDefaultPid) {
         return new SpringBeansToolHandler(
                 attachService,
                 new SpringBeansClient(),

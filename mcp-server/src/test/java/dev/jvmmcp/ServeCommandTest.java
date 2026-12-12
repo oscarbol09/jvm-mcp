@@ -72,7 +72,7 @@ class ServeCommandTest {
                     }
                 };
         ServeCommand command = new ServeCommand(mockAttachService, unreadableInput);
-        command.targetPid = 42;
+        command.targetPid = 42L;
 
         try {
             System.setErr(new PrintStream(err));
@@ -136,7 +136,7 @@ class ServeCommandTest {
                 .thenReturn(AttachResult.success(String.valueOf(targetPid), null));
 
         ServeCommand command = new ServeCommand(mockAttachService);
-        command.targetPid = (int) targetPid;
+        command.targetPid = targetPid;
         command.transport = "stdio";
 
         ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -167,7 +167,7 @@ class ServeCommandTest {
                 .thenReturn(AttachResult.processNotFound(String.valueOf(targetPid)));
 
         ServeCommand command = new ServeCommand(mockAttachService);
-        command.targetPid = (int) targetPid;
+        command.targetPid = targetPid;
         command.transport = "stdio";
 
         ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -566,7 +566,7 @@ class ServeCommandTest {
                 };
 
         ServeCommand command = new ServeCommand(mockAttachService, input);
-        command.targetPid = 100;
+        command.targetPid = 100L;
         command.transport = "stdio";
 
         assertThat(command.call()).isZero();
@@ -589,7 +589,7 @@ class ServeCommandTest {
                                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n"
                                         .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
-        command.targetPid = 100;
+        command.targetPid = 100L;
         command.transport = "stdio";
 
         assertThat(command.call()).isZero();
@@ -789,5 +789,198 @@ class ServeCommandTest {
         } finally {
             System.setOut(originalOut);
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {1L, 2147483648L, Long.MAX_VALUE})
+    void shouldAcceptFullPositiveLongPidRange(long pid) {
+        when(mockAttachService.attach(Long.toString(pid)))
+                .thenReturn(AttachResult.self(Long.toString(pid)));
+        ServeCommand command =
+                new ServeCommand(mockAttachService, new java.io.ByteArrayInputStream(new byte[0]));
+        assertThat(new CommandLine(command).execute("--attach", Long.toString(pid))).isZero();
+        org.mockito.Mockito.verify(mockAttachService).attach(Long.toString(pid));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"0", "-1", "-9223372036854775808", "not-a-pid", "9223372036854775808"})
+    void shouldRejectInvalidPidBeforeStartup(String pid) {
+        Runtime runtime = org.mockito.Mockito.mock(Runtime.class);
+        ServeCommand command =
+                new ServeCommand(
+                        mockAttachService,
+                        unreadableInput(),
+                        () -> {
+                            throw new AssertionError("must not create registry");
+                        },
+                        runtime);
+        int exitCode = new CommandLine(command).execute("--attach", pid);
+        assertThat(exitCode)
+                .isEqualTo(pid.equals("not-a-pid") || pid.equals("9223372036854775808") ? 2 : 1);
+        verifyNoInteractions(mockAttachService, runtime);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {
+                "",
+                " ",
+                "bad url",
+                "ftp://localhost",
+                "http://example.com",
+                "http://localhost:65536",
+                "http://127.0.0.1:2147483647",
+                "http://192.168.1.1",
+                "http://169.254.169.254",
+                "http://user:secret@localhost",
+                "http://localhost?token=secret",
+                "http://localhost#secret",
+                "http://user:secret@localhost/bad path"
+            })
+    void shouldRejectInvalidActuatorBeforeAttach(String url) {
+        Runtime runtime = org.mockito.Mockito.mock(Runtime.class);
+        ServeCommand command =
+                new ServeCommand(
+                        mockAttachService,
+                        unreadableInput(),
+                        () -> {
+                            throw new AssertionError("must not create registry");
+                        },
+                        runtime);
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+            assertThat(new CommandLine(command).execute("--attach", "123", "--actuator", url))
+                    .isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("Invalid --actuator URL")
+                    .doesNotContain("secret", "Starting server");
+            verifyNoInteractions(mockAttachService, runtime);
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {
+                "http://localhost:1",
+                "http://localhost:65535",
+                "http://127.0.0.1:1/app///",
+                "https://[::1]:1/actuator",
+                " HTTP://LOCALHOST:1/ "
+            })
+    void shouldValidateActuatorWithoutContactingEndpoint(String url) {
+        ServeCommand command =
+                new ServeCommand(mockAttachService, new java.io.ByteArrayInputStream(new byte[0]));
+        assertThat(new CommandLine(command).execute("--actuator", url)).isZero();
+        verifyNoInteractions(mockAttachService);
+    }
+
+    @Test
+    void shouldRunShutdownHookAndUnregisterOnNormalExit() throws Exception {
+        Runtime runtime = org.mockito.Mockito.mock(Runtime.class);
+        dev.jvmmcp.server.tool.ToolRegistry registry =
+                org.mockito.Mockito.spy(new dev.jvmmcp.server.tool.ToolRegistry());
+        org.mockito.ArgumentCaptor<Thread> hook = org.mockito.ArgumentCaptor.forClass(Thread.class);
+        java.io.InputStream input =
+                new java.io.InputStream() {
+                    @Override
+                    public int read() {
+                        org.mockito.Mockito.verify(runtime).addShutdownHook(hook.capture());
+                        hook.getValue().run();
+                        org.mockito.Mockito.verify(registry).close();
+                        return -1;
+                    }
+                };
+        ServeCommand command = new ServeCommand(mockAttachService, input, () -> registry, runtime);
+        assertThat(new CommandLine(command).execute()).isZero();
+        org.mockito.Mockito.verify(runtime).removeShutdownHook(hook.getValue());
+        org.mockito.Mockito.verify(registry, org.mockito.Mockito.times(2)).close();
+    }
+
+    @Test
+    void shouldUnregisterHookAfterStartupFailure() {
+        Runtime runtime = org.mockito.Mockito.mock(Runtime.class);
+        dev.jvmmcp.server.tool.ToolRegistry registry =
+                org.mockito.Mockito.mock(dev.jvmmcp.server.tool.ToolRegistry.class);
+        org.mockito.Mockito.doThrow(new IllegalStateException("registration failed"))
+                .when(registry)
+                .register(org.mockito.ArgumentMatchers.any());
+        ServeCommand command =
+                new ServeCommand(mockAttachService, unreadableInput(), () -> registry, runtime);
+        command.transport = "stdio";
+        org.assertj.core.api.Assertions.assertThatThrownBy(command::call)
+                .hasMessage("registration failed");
+        org.mockito.ArgumentCaptor<Thread> hook = org.mockito.ArgumentCaptor.forClass(Thread.class);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(runtime, registry);
+        order.verify(runtime).addShutdownHook(hook.capture());
+        order.verify(registry).close();
+        order.verify(runtime).removeShutdownHook(hook.getValue());
+    }
+
+    @Test
+    void shouldCloseRegistryIfHookRegistrationFails() {
+        Runtime runtime = org.mockito.Mockito.mock(Runtime.class);
+        dev.jvmmcp.server.tool.ToolRegistry registry =
+                org.mockito.Mockito.mock(dev.jvmmcp.server.tool.ToolRegistry.class);
+        org.mockito.Mockito.doThrow(new IllegalStateException("shutdown started"))
+                .when(runtime)
+                .addShutdownHook(org.mockito.ArgumentMatchers.any());
+        ServeCommand command =
+                new ServeCommand(mockAttachService, unreadableInput(), () -> registry, runtime);
+        command.transport = "stdio";
+        org.assertj.core.api.Assertions.assertThatThrownBy(command::call)
+                .hasMessage("shutdown started");
+        org.mockito.Mockito.verify(registry).close();
+        org.mockito.Mockito.verify(runtime, org.mockito.Mockito.never())
+                .removeShutdownHook(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void shouldCloseRegistryWhenShutdownHasAlreadyStarted() {
+        Runtime runtime = org.mockito.Mockito.mock(Runtime.class);
+        dev.jvmmcp.server.tool.ToolRegistry registry =
+                org.mockito.Mockito.spy(new dev.jvmmcp.server.tool.ToolRegistry());
+        org.mockito.Mockito.doThrow(new IllegalStateException("shutdown started"))
+                .when(runtime)
+                .removeShutdownHook(org.mockito.ArgumentMatchers.any());
+        ServeCommand command =
+                new ServeCommand(
+                        mockAttachService,
+                        new java.io.ByteArrayInputStream(new byte[0]),
+                        () -> registry,
+                        runtime);
+        assertThat(new CommandLine(command).execute()).isZero();
+        org.mockito.Mockito.verify(registry).close();
+    }
+
+    @Test
+    void shouldRemoveHookAfterTransportFailure() {
+        Runtime runtime = org.mockito.Mockito.mock(Runtime.class);
+        dev.jvmmcp.server.tool.ToolRegistry registry =
+                org.mockito.Mockito.spy(new dev.jvmmcp.server.tool.ToolRegistry());
+        java.io.InputStream input =
+                new java.io.InputStream() {
+                    @Override
+                    public int read() throws java.io.IOException {
+                        throw new java.io.IOException("input failed");
+                    }
+                };
+        ServeCommand command = new ServeCommand(mockAttachService, input, () -> registry, runtime);
+        assertThat(new CommandLine(command).execute()).isEqualTo(1);
+        org.mockito.Mockito.verify(runtime).removeShutdownHook(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(registry).close();
+    }
+
+    private static java.io.InputStream unreadableInput() {
+        return new java.io.InputStream() {
+            @Override
+            public int read() {
+                throw new AssertionError("must not read input");
+            }
+        };
     }
 }
