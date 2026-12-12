@@ -50,6 +50,15 @@ public final class SensitiveDataRedactor {
                     "(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)(\\s*=\\s*)"
                             + "(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[^'\"\\s,;&]+)");
 
+    /*
+     * Colon-separated assignments ("password: hunter2") from headers and YAML-style dumps.
+     * The space after the colon keeps "key:value" prose and times out of scope.
+     */
+    private static final Pattern COLON_ASSIGNMENT_PATTERN =
+            Pattern.compile(
+                    "(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+)(:\\s+)"
+                            + "(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[^'\"\\s,;]+)");
+
     private static final Pattern JDBC_URL_PATTERN =
             Pattern.compile(
                     "(?i)(jdbc:[a-z:]+://[^\\s/:@]*:)([^\\s/]+)@", Pattern.CASE_INSENSITIVE);
@@ -93,7 +102,7 @@ public final class SensitiveDataRedactor {
      */
     private static final Pattern SENSITIVE_KEY_PATTERN =
             Pattern.compile(
-                    "(?:^|[._-])(?:password|passwd|pwd|pin|secret|token|apikey|api[_-]?key|access[_-]?(?:key|token)|client[_-]?secret|private[_-]?key|auth[_-]?token|credential)(?:$|[._-])");
+                    "(?:^|[._-])(?:password|passwd|pwd|pin|secret|token|apikey|api[_-]?key|access[_-]?(?:key|token)|client[_-]?secret|private[_-]?key|auth[_-]?token|authorization|credential)(?:$|[._-])");
 
     private SensitiveDataRedactor() {}
 
@@ -115,6 +124,7 @@ public final class SensitiveDataRedactor {
         result = redactStandaloneAuth(result, BASIC_PATTERN, true);
         result = redactJsonSecrets(result);
         result = redactAssignments(result);
+        result = redactColonAssignments(result);
         result = JDBC_URL_PATTERN.matcher(result).replaceAll("$1***@");
         result = URI_USERINFO_PATTERN.matcher(result).replaceAll("$1***@");
         result = JWT_PATTERN.matcher(result).replaceAll("***");
@@ -161,16 +171,22 @@ public final class SensitiveDataRedactor {
     private static boolean looksLikeBearerToken(String value) {
         // Avoid ordinary prose while accepting credential-like mixed-case identifiers.
         int uppercase = 0;
+        boolean allLowercase = true;
         for (int i = 0; i < value.length(); i++) {
             char character = value.charAt(i);
             if (!Character.isLetter(character)) {
                 return true;
             }
-            if (Character.isUpperCase(character) && ++uppercase >= 2) {
-                return true;
+            if (Character.isUpperCase(character)) {
+                allLowercase = false;
+                if (++uppercase >= 2) {
+                    return true;
+                }
             }
         }
-        return false;
+        // Ordinary words after "Bearer" are short or camelCase; a long
+        // all-lowercase run is a token ("supersecrettoken"), not prose.
+        return allLowercase && value.length() >= 16;
     }
 
     private static String redactJsonSecrets(String text) {
@@ -180,7 +196,10 @@ public final class SensitiveDataRedactor {
         while (matcher.find()) {
             String replacement = matcher.group();
 
-            if (isSensitiveKeyName(matcher.group(2))) {
+            if (isSensitiveKeyName(matcher.group(2))
+                    && !isHandledAuthorizationValue(
+                            matcher.group(2),
+                            matcher.group().substring(matcher.group(1).length()))) {
                 replacement = matcher.group(1) + "\"***\"";
             }
 
@@ -198,7 +217,13 @@ public final class SensitiveDataRedactor {
         while (matcher.find()) {
             String replacement = matcher.group();
 
-            if (isSensitiveKeyName(matcher.group(1))) {
+            if (isSensitiveKeyName(matcher.group(1))
+                    && !isHandledAuthorizationValue(
+                            matcher.group(1),
+                            matcher.group()
+                                    .substring(
+                                            matcher.group(1).length()
+                                                    + matcher.group(2).length()))) {
                 // Preserve the existing normalized format expected by callers and tests.
                 replacement = matcher.group(1) + "=***";
             }
@@ -208,6 +233,44 @@ public final class SensitiveDataRedactor {
 
         matcher.appendTail(redacted);
         return redacted.toString();
+    }
+
+    private static String redactColonAssignments(String text) {
+        Matcher matcher = COLON_ASSIGNMENT_PATTERN.matcher(text);
+        StringBuffer redacted = new StringBuffer();
+
+        while (matcher.find()) {
+            String replacement = matcher.group();
+
+            if (isSensitiveKeyName(matcher.group(1))
+                    && !isHandledAuthorizationValue(matcher.group(1), matcher.group(3))) {
+                replacement = matcher.group(1) + matcher.group(2) + "***";
+            }
+
+            matcher.appendReplacement(redacted, Matcher.quoteReplacement(replacement));
+        }
+
+        matcher.appendTail(redacted);
+        return redacted.toString();
+    }
+
+    /*
+     * True when an Authorization value was already handled by AUTHORIZATION_PATTERN: "Bearer ***",
+     * or a bare "Bearer" with no credential behind it. A bare token value is not handled here.
+     */
+    private static boolean isHandledAuthorizationValue(String key, String value) {
+        if (!key.equalsIgnoreCase("authorization")) {
+            return false;
+        }
+        String unquoted = value.trim();
+        if (unquoted.startsWith("\"") || unquoted.startsWith("'")) {
+            unquoted = unquoted.substring(1);
+        }
+        String lower = unquoted.toLowerCase(Locale.ROOT);
+        return lower.equals("bearer")
+                || lower.equals("basic")
+                || lower.startsWith("bearer ")
+                || lower.startsWith("basic ");
     }
 
     private static boolean isSensitiveKeyName(String key) {
@@ -259,11 +322,17 @@ public final class SensitiveDataRedactor {
             return redact(sequence.toString());
         }
 
+        if (obj instanceof java.util.Optional<?> optional) {
+            return optional.map(value -> redactDeep(value, depth + 1, activeAncestors));
+        }
+
         boolean isComposite =
                 obj instanceof java.util.Map<?, ?>
                         || obj instanceof java.util.List<?>
                         || obj instanceof java.util.Set<?>
-                        || obj.getClass().isArray();
+                        || obj instanceof java.lang.Iterable<?>
+                        || obj.getClass().isArray()
+                        || obj.getClass().isRecord();
         if (!isComposite) {
             return obj;
         }
@@ -316,6 +385,20 @@ public final class SensitiveDataRedactor {
                 return copy;
             }
 
+            if (obj instanceof java.lang.Iterable<?> iterable) {
+                java.util.List<Object> copy = new java.util.ArrayList<>();
+
+                for (Object item : iterable) {
+                    copy.add(redactDeep(item, depth + 1, activeAncestors));
+                }
+
+                return copy;
+            }
+
+            if (obj.getClass().isRecord()) {
+                return redactRecord(obj, depth, activeAncestors);
+            }
+
             int length = java.lang.reflect.Array.getLength(obj);
             java.util.List<Object> copy = new java.util.ArrayList<>(length);
 
@@ -328,6 +411,62 @@ public final class SensitiveDataRedactor {
             return copy;
         } finally {
             activeAncestors.remove(obj);
+        }
+    }
+
+    /*
+     * Records are rebuilt through their canonical constructor with each component redacted, so a
+     * secret field cannot leak through SimpleJson's reflective serialization. Array components are
+     * rebuilt as typed arrays rather than the lists redactDeep returns for a top-level array.
+     */
+    private static Object redactRecord(
+            Object obj, int depth, java.util.IdentityHashMap<Object, Boolean> activeAncestors) {
+        Class<?> type = obj.getClass();
+        var components = type.getRecordComponents();
+        Class<?>[] parameterTypes = new Class<?>[components.length];
+        Object[] arguments = new Object[components.length];
+
+        try {
+            for (int i = 0; i < components.length; i++) {
+                parameterTypes[i] = components[i].getType();
+                Object value = components[i].getAccessor().invoke(obj);
+                boolean sensitiveComponent = isSensitiveKeyName(components[i].getName());
+                if (sensitiveComponent && value instanceof String) {
+                    arguments[i] = "***";
+                } else if (sensitiveComponent && value instanceof Iterable<?> iterable) {
+                    java.util.List<Object> redactedItems = new java.util.ArrayList<>();
+                    for (Object item : iterable) {
+                        redactedItems.add(
+                                item instanceof String
+                                        ? "***"
+                                        : redactDeep(item, depth + 1, activeAncestors));
+                    }
+                    arguments[i] = redactedItems;
+                } else if (value != null && parameterTypes[i].isArray()) {
+                    int length = java.lang.reflect.Array.getLength(value);
+                    Object array =
+                            java.lang.reflect.Array.newInstance(
+                                    parameterTypes[i].getComponentType(), length);
+                    for (int j = 0; j < length; j++) {
+                        java.lang.reflect.Array.set(
+                                array,
+                                j,
+                                redactDeep(
+                                        java.lang.reflect.Array.get(value, j),
+                                        depth + 1,
+                                        activeAncestors));
+                    }
+                    arguments[i] = array;
+                } else {
+                    arguments[i] = redactDeep(value, depth + 1, activeAncestors);
+                }
+            }
+
+            var constructor = type.getDeclaredConstructor(parameterTypes);
+            constructor.setAccessible(true);
+            return constructor.newInstance(arguments);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Failed to redact record " + type.getName(), e);
         }
     }
 }

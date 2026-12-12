@@ -484,4 +484,56 @@ class SensitiveDataRedactorTest {
                                 "jdbc:mysql://root:hunter2@db:3306/app ping ops@example.com"))
                 .isEqualTo("jdbc:mysql://root:***@db:3306/app ping ops@example.com");
     }
+
+    @Test
+    @DisplayName("Redacts a long lowercase standalone Bearer token")
+    void testStandaloneLowercaseBearerToken() {
+        assertThat(SensitiveDataRedactor.redact("token was Bearer supersecrettoken!"))
+                .isEqualTo("token was Bearer ***!");
+    }
+
+    @Test
+    @DisplayName("Redacts JSON authorization values without a scheme")
+    void testJsonAuthorizationWithoutScheme() {
+        assertThat(SensitiveDataRedactor.redact("{\"authorization\": \"supersecrettoken\"}"))
+                .isEqualTo("{\"authorization\": \"***\"}");
+    }
+
+    @Test
+    @DisplayName("Redacts colon-style secret assignments")
+    void testColonAssignmentSecrets() {
+        String redacted = SensitiveDataRedactor.redact("password: hunter2pass");
+        assertThat(redacted).contains("password: ***").doesNotContain("hunter2pass");
+
+        String ordinary = "note: a harmless sentence";
+        assertThat(SensitiveDataRedactor.redact(ordinary)).isEqualTo(ordinary);
+    }
+
+    record Credentials(String user, String password, java.util.List<String> tokenValues) {}
+
+    @Test
+    @DisplayName("Redacts secrets inside records, Optionals and other Iterables deeply")
+    void testDeepRedactionRecordsOptionalAndIterables() {
+        Object redacted =
+                SensitiveDataRedactor.redactDeep(
+                        new Credentials(
+                                "alice",
+                                "hunter2pass",
+                                java.util.List.of("tok123456789", "visible")));
+        assertThat(redacted).isInstanceOf(Credentials.class);
+        Credentials creds = (Credentials) redacted;
+        assertThat(creds.user()).isEqualTo("alice");
+        assertThat(creds.password()).isEqualTo("***");
+        assertThat(creds.tokenValues()).containsExactly("***", "***");
+
+        Object optional =
+                SensitiveDataRedactor.redactDeep(java.util.Optional.of("password=hunter2pass"));
+        assertThat(optional).isEqualTo(java.util.Optional.of("password=***"));
+
+        Object deque =
+                SensitiveDataRedactor.redactDeep(
+                        new java.util.ArrayDeque<>(java.util.List.of("token=abc123456")));
+        assertThat(deque).isInstanceOf(java.lang.Iterable.class);
+        assertThat(deque.toString()).contains("token=***");
+    }
 }
