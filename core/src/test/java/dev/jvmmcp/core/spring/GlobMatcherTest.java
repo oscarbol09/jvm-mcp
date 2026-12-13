@@ -46,6 +46,8 @@ class GlobMatcherTest {
         "CAFÉ, *café*, true",
         "ÜberService, *über*, true",
         "naïveResolver, *NAÏVE*, true",
+        "ϑService, ϴ*, true",
+        "ϴService, ϑ*, true",
         "souffléMaker, *SOUFFLÉ*, true",
         "cafe, *café*, false"
     })
