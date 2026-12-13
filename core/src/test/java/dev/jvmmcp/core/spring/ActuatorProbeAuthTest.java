@@ -169,8 +169,10 @@ class ActuatorProbeAuthTest {
         HttpClient mockHttpClient = mock(HttpClient.class);
         HttpResponse<String> unauthorizedResponse = mock(HttpResponse.class);
         when(unauthorizedResponse.statusCode()).thenReturn(401);
-        when(mockHttpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
-                .thenReturn(unauthorizedResponse);
+        when(mockHttpClient.sendAsync(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenReturn(
+                        java.util.concurrent.CompletableFuture.completedFuture(
+                                unauthorizedResponse));
 
         ActuatorProbe probe =
                 new ActuatorProbe(mockHttpClient, ActuatorAuth.bearer("secret-tok", false));
@@ -180,7 +182,7 @@ class ActuatorProbeAuthTest {
         assertThat(result).isEmpty();
         ArgumentCaptor<HttpRequest> requestCaptor = ArgumentCaptor.forClass(HttpRequest.class);
         verify(mockHttpClient, atLeastOnce())
-                .send(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
+                .sendAsync(requestCaptor.capture(), any(HttpResponse.BodyHandler.class));
         assertThat(requestCaptor.getAllValues())
                 .allSatisfy(req -> assertThat(req.headers().firstValue("Authorization")).isEmpty());
     }

@@ -386,15 +386,15 @@ class ActuatorProbeTest {
         HttpResponse<String> response = mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(200);
         when(response.body()).thenReturn(BEANS_PAYLOAD);
-        when(httpClient.send(
+        when(httpClient.sendAsync(
                         org.mockito.ArgumentMatchers.any(HttpRequest.class),
                         org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<String>>any()))
-                .thenReturn(response);
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(response));
 
         assertThat(new ActuatorProbe(httpClient).fetchFromUrl(url)).contains(BEANS_PAYLOAD);
         var request = org.mockito.ArgumentCaptor.forClass(HttpRequest.class);
         org.mockito.Mockito.verify(httpClient)
-                .send(request.capture(), org.mockito.ArgumentMatchers.any());
+                .sendAsync(request.capture(), org.mockito.ArgumentMatchers.any());
         assertThat(request.getValue().uri().toString()).isEqualTo(url + "/actuator/beans");
     }
 
