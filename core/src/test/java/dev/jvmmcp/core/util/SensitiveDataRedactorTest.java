@@ -536,4 +536,33 @@ class SensitiveDataRedactorTest {
         assertThat(deque).isInstanceOf(java.lang.Iterable.class);
         assertThat(deque.toString()).contains("token=***");
     }
+
+    record OptionalCredentials(String user, java.util.Optional<String> password) {}
+
+    record SetCredentials(String user, java.util.Set<String> tokenValues) {}
+
+    @Test
+    @DisplayName("Redacts sensitive Optional and Set record components")
+    void testDeepRedactionSensitiveOptionalAndSetComponents() {
+        Object redactedOptional =
+                SensitiveDataRedactor.redactDeep(
+                        new OptionalCredentials("alice", java.util.Optional.of("hunter2pass")));
+        assertThat(redactedOptional).isInstanceOf(OptionalCredentials.class);
+        assertThat(((OptionalCredentials) redactedOptional).password())
+                .isEqualTo(java.util.Optional.of("***"));
+
+        Object redactedOptionalEmpty =
+                SensitiveDataRedactor.redactDeep(
+                        new OptionalCredentials("alice", java.util.Optional.empty()));
+        assertThat(((OptionalCredentials) redactedOptionalEmpty).password())
+                .isEqualTo(java.util.Optional.empty());
+
+        Object redactedSet =
+                SensitiveDataRedactor.redactDeep(
+                        new SetCredentials(
+                                "alice",
+                                new java.util.LinkedHashSet<>(java.util.List.of("tok1", "tok2"))));
+        assertThat(redactedSet).isInstanceOf(SetCredentials.class);
+        assertThat(((SetCredentials) redactedSet).tokenValues()).containsExactly("***");
+    }
 }

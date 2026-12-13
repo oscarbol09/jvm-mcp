@@ -433,8 +433,16 @@ public final class SensitiveDataRedactor {
                 boolean sensitiveComponent = isSensitiveKeyName(components[i].getName());
                 if (sensitiveComponent && value instanceof String) {
                     arguments[i] = "***";
+                } else if (sensitiveComponent && value instanceof java.util.Optional<?> optional) {
+                    arguments[i] =
+                            optional.isPresent()
+                                    ? java.util.Optional.of("***")
+                                    : java.util.Optional.empty();
                 } else if (sensitiveComponent && value instanceof Iterable<?> iterable) {
-                    java.util.List<Object> redactedItems = new java.util.ArrayList<>();
+                    java.util.Collection<Object> redactedItems =
+                            value instanceof java.util.Set<?>
+                                    ? new java.util.LinkedHashSet<>()
+                                    : new java.util.ArrayList<>();
                     for (Object item : iterable) {
                         redactedItems.add(
                                 item instanceof String
