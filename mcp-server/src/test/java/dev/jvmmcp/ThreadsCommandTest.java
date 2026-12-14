@@ -455,7 +455,7 @@ class ThreadsCommandTest {
         command.pid = targetPid;
         command.threadFlags = new ThreadFlags();
         command.threadFlags.blockedOnly = true;
-        command.threshold = 300;
+        command.threshold = 300L;
         org.mockito.Mockito.doReturn(mockClient)
                 .when(command)
                 .createThreadMXBeanClient(org.mockito.ArgumentMatchers.any());
@@ -857,7 +857,7 @@ class ThreadsCommandTest {
         when(mockClient.findBlockedThreads(300)).thenReturn(List.of(blocked));
 
         ThreadsCommand command = newJsonCommand(targetPid, mockClient);
-        command.threshold = 300;
+        command.threshold = 300L;
 
         String output = executeJsonCommand(command);
 
@@ -882,7 +882,7 @@ class ThreadsCommandTest {
 
         ThreadsCommand command = newJsonCommand(targetPid, mockClient);
         command.threadFlags.dump = true;
-        command.threshold = 500;
+        command.threshold = 500L;
 
         Object output = SimpleJson.parse(executeJsonCommand(command));
 
@@ -992,6 +992,98 @@ class ThreadsCommandTest {
             assertThat(err.toString())
                     .contains("JVM Attach API unavailable (jdk.attach module missing)")
                     .contains("com/sun/tools/attach/VirtualMachine");
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @Test
+    @DisplayName("an explicit --threshold-ms 0 lists blocked threads, not the summary")
+    void shouldListBlockedThreadsForExplicitZeroThreshold() throws Exception {
+        long targetPid = 100L;
+        when(mockAttachService.attach(String.valueOf(targetPid)))
+                .thenReturn(AttachResult.success(String.valueOf(targetPid), null));
+
+        ThreadMXBeanClient mockClient = Mockito.mock(ThreadMXBeanClient.class);
+        BlockedThreadDetail blocked =
+                new BlockedThreadDetail(7L, "waiter", 0L, 1L, "Lock-Z", null, null, List.of());
+        when(mockClient.findBlockedThreads(0)).thenReturn(List.of(blocked));
+
+        ThreadsCommand command =
+                new ThreadsCommand(mockAttachService) {
+                    @Override
+                    protected ThreadMXBeanClient createThreadMXBeanClient(
+                            dev.jvmmcp.core.jmx.JmxConnectionManager jmxManager) {
+                        return mockClient;
+                    }
+                };
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
+        try {
+            System.setOut(new PrintStream(out));
+            System.setErr(new PrintStream(err));
+            int exitCode = new CommandLine(command).execute("100", "--threshold-ms", "0");
+            assertThat(err.toString()).isEmpty();
+
+            assertThat(exitCode).isZero();
+            String output = out.toString();
+            assertThat(output).contains("BLOCKED THREADS FOR PID 100 (1 found)");
+            assertThat(output).contains("Thread #7 [waiter]");
+            assertThat(output).doesNotContain("JVM THREAD DIAGNOSTICS FOR PID");
+        } finally {
+            System.setOut(originalOut);
+            System.setErr(originalErr);
+        }
+    }
+
+    @Test
+    @DisplayName("--threshold-ms with --deadlocks or --top-cpu is refused, not dropped")
+    void shouldRejectThresholdWithExclusiveFlags() throws Exception {
+        // Lenient: the fixed command refuses the combination before it attaches, so these
+        // stubs only describe what the old command did (it attached and dropped the flag).
+        Mockito.lenient()
+                .when(mockAttachService.attach("100"))
+                .thenReturn(AttachResult.success("100", null));
+        ThreadMXBeanClient mockClient = Mockito.mock(ThreadMXBeanClient.class);
+        Mockito.lenient()
+                .when(mockClient.detectDeadlocks())
+                .thenReturn(new DeadlockReport("NONE", 0, List.of(), "Nothing to do"));
+
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+
+            int deadlocksExit =
+                    new CommandLine(
+                                    new ThreadsCommand(mockAttachService) {
+                                        @Override
+                                        protected ThreadMXBeanClient createThreadMXBeanClient(
+                                                dev.jvmmcp.core.jmx.JmxConnectionManager
+                                                        jmxManager) {
+                                            return mockClient;
+                                        }
+                                    })
+                            .execute("100", "--deadlocks", "--threshold-ms", "500");
+            int topCpuExit =
+                    new CommandLine(
+                                    new ThreadsCommand(mockAttachService) {
+                                        @Override
+                                        protected ThreadMXBeanClient createThreadMXBeanClient(
+                                                dev.jvmmcp.core.jmx.JmxConnectionManager
+                                                        jmxManager) {
+                                            return mockClient;
+                                        }
+                                    })
+                            .execute("100", "--top-cpu", "--threshold-ms", "500");
+
+            assertThat(deadlocksExit).isEqualTo(1);
+            assertThat(topCpuExit).isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("--threshold-ms cannot be combined with --deadlocks or --top-cpu");
         } finally {
             System.setErr(originalErr);
         }
