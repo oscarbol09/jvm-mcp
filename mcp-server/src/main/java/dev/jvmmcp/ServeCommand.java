@@ -12,6 +12,7 @@ import dev.jvmmcp.server.tool.SpringBeansToolHandler;
 import dev.jvmmcp.server.tool.ToolRegistry;
 import dev.jvmmcp.server.transport.McpTransport;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.util.concurrent.Callable;
 import java.util.function.Supplier;
 import picocli.CommandLine;
@@ -160,7 +161,15 @@ public class ServeCommand implements Callable<Integer> {
             InputStream in =
                     inStream != null ? inStream : (testInStream != null ? testInStream : System.in);
 
-            return new McpTransport(new McpDispatcher(registry)).start(in, System.out);
+            // The JSON-RPC frames go to the real stdout. While serving, point System.out at
+            // stderr so a stray println from a dependency cannot corrupt the protocol stream.
+            PrintStream protocolOut = System.out;
+            System.setOut(System.err);
+            try {
+                return new McpTransport(new McpDispatcher(registry)).start(in, protocolOut);
+            } finally {
+                System.setOut(protocolOut);
+            }
         } finally {
             if (hookRegistered) {
                 try {
