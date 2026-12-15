@@ -182,6 +182,45 @@ class PgCommandTest {
     }
 
     @Test
+    @DisplayName("pg command reports an unknown action before it opens a connection")
+    void reportsUnknownActionBeforeOpeningAConnection() throws Exception {
+        try (var readers = mockConstruction(PostgresSchemaReader.class)) {
+            int exitCode =
+                    new CommandLine(new JvmMcp())
+                            .execute(
+                                    "pg",
+                                    "--url",
+                                    "jdbc:postgresql://localhost:5432/db",
+                                    "--action",
+                                    "nonsense");
+
+            assertThat(exitCode).isEqualTo(1);
+            assertThat(readers.constructed()).isEmpty();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-5", "8796093022208"})
+    @DisplayName("pg command rejects an invalid --min-table-size-mb for every action")
+    void rejectsInvalidSizeForEveryAction(String megabytes) throws Exception {
+        try (var readers = mockConstruction(PostgresSchemaReader.class)) {
+            int exitCode =
+                    new CommandLine(new JvmMcp())
+                            .execute(
+                                    "pg",
+                                    "--url",
+                                    "jdbc:postgresql://localhost:5432/db",
+                                    "--action",
+                                    "schema",
+                                    "--min-table-size-mb",
+                                    megabytes);
+
+            assertThat(exitCode).isEqualTo(1);
+            assertThat(readers.constructed()).isEmpty();
+        }
+    }
+
+    @Test
     @DisplayName("pg command with --help should display help options and return 0")
     void shouldDisplayHelp() {
         CommandLine cmd = new CommandLine(new JvmMcp());

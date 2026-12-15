@@ -102,6 +102,24 @@ public class PgCommand implements Callable<Integer> {
         String normalizedAction =
                 action == null ? "" : action.trim().toLowerCase(Locale.ROOT).replace('_', '-');
 
+        // Validate the arguments before opening a connection: a wrong action or
+        // size must not need a reachable database to be reported.
+        if (!normalizedAction.equals("schema")
+                && !normalizedAction.equals("missing-indexes")
+                && !normalizedAction.equals("slow-queries")) {
+            System.err.println(
+                    "Unknown action: "
+                            + action
+                            + ". Use schema, missing-indexes (or missing_indexes), "
+                            + "or slow-queries (or slow_queries).");
+            return 1;
+        }
+        if (minTableSizeMb < 0 || minTableSizeMb > Long.MAX_VALUE / (1024L * 1024L)) {
+            System.err.println(
+                    "Error: --min-table-size-mb must be a non-negative integer that fits in bytes");
+            return 1;
+        }
+
         try (PostgresSchemaReader reader =
                 readerFactory.create(
                         PostgresUrls.withDefaultDatabase(url, envProvider),
@@ -113,10 +131,6 @@ public class PgCommand implements Callable<Integer> {
                     System.out.println(SimpleJson.toJson(info));
                 }
                 case "missing-indexes" -> {
-                    if (minTableSizeMb < 0 || minTableSizeMb > Long.MAX_VALUE / (1024L * 1024L)) {
-                        throw new IllegalArgumentException(
-                                "--min-table-size-mb must be a non-negative integer that fits in bytes");
-                    }
                     MissingIndexAnalysis analysis =
                             reader.findMissingIndexes(schema, minTableSizeMb * 1024L * 1024L);
                     System.out.println(SimpleJson.toJson(analysis));
@@ -125,14 +139,7 @@ public class PgCommand implements Callable<Integer> {
                     SlowQueryAnalysis analysis = reader.findSlowQueries(limit);
                     System.out.println(SimpleJson.toJson(analysis));
                 }
-                default -> {
-                    System.err.println(
-                            "Unknown action: "
-                                    + action
-                                    + ". Use schema, missing-indexes (or missing_indexes), "
-                                    + "or slow-queries (or slow_queries).");
-                    return 1;
-                }
+                default -> throw new IllegalStateException(normalizedAction);
             }
 
             return 0;
