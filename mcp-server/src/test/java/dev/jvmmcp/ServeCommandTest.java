@@ -236,6 +236,71 @@ class ServeCommandTest {
     }
 
     @Test
+    @DisplayName("stray System.out output while serving goes to stderr, not the protocol stream")
+    void shouldKeepStrayStdoutOutOfProtocolStream() throws Exception {
+        ServeCommand command = new ServeCommand(mockAttachService);
+        command.transport = "stdio";
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream protocolOut = new PrintStream(out, true, StandardCharsets.UTF_8);
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
+        java.io.InputStream originalIn = ServeCommand.testInStream;
+        try {
+            System.setOut(protocolOut);
+            System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+            byte[] request =
+                    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}\n"
+                            .getBytes(StandardCharsets.UTF_8);
+            // A third-party library printing to stdout while the server reads its input.
+            ServeCommand.testInStream =
+                    new java.io.InputStream() {
+                        private final java.io.ByteArrayInputStream delegate =
+                                new java.io.ByteArrayInputStream(request);
+                        private boolean printed;
+
+                        @Override
+                        public int read() {
+                            strayPrint();
+                            return delegate.read();
+                        }
+
+                        @Override
+                        public int read(byte[] b, int off, int len) {
+                            strayPrint();
+                            return delegate.read(b, off, len);
+                        }
+
+                        private void strayPrint() {
+                            if (!printed) {
+                                printed = true;
+                                System.out.println("STRAY-DIAGNOSTIC-LINE");
+                            }
+                        }
+                    };
+
+            Integer exitCode = command.call();
+            assertThat(exitCode).isZero();
+
+            // stdout carries only the JSON-RPC response.
+            String stdout = out.toString(StandardCharsets.UTF_8);
+            assertThat(stdout).doesNotContain("STRAY-DIAGNOSTIC-LINE");
+            Map<String, Object> response = SimpleJson.parseObject(stdout.trim());
+            assertThat(response.get("id")).isEqualTo(7);
+            assertThat(response.get("result")).isNotNull();
+            // The stray line went to stderr instead.
+            assertThat(err.toString(StandardCharsets.UTF_8)).contains("STRAY-DIAGNOSTIC-LINE");
+            // System.out is restored once serving ends.
+            assertThat(System.out).isSameAs(protocolOut);
+        } finally {
+            System.setOut(originalOut);
+            System.setErr(originalErr);
+            ServeCommand.testInStream = originalIn;
+        }
+    }
+
+    @Test
     @DisplayName("tools/call with unknown tool returns error")
     void shouldReturnErrorForUnknownTool() throws Exception {
         ServeCommand command = new ServeCommand(mockAttachService);
