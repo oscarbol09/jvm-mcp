@@ -310,7 +310,7 @@ semantics.
 
 When using `--json` with `jvm-mcp threads`, the output serializes the specific
 diagnostic model selected by `--dump`, `--deadlocks`, `--top-cpu`, or `--blocked`,
-or a combined `{ "blockedThreads", "threadDump" }` object when `--dump` is paired with a positive `--threshold-ms`.
+or a combined `{ "blockedThreads", "threadDump" }` object when `--dump` is paired with an explicit `--threshold-ms`.
 
 When Spring bean discovery is unavailable, `jvm-mcp beans` exits with code 1 and
 writes the failure reason and remediation advice to stderr, including with `--json`.

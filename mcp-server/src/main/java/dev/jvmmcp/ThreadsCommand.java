@@ -31,10 +31,16 @@ public class ThreadsCommand implements Callable<Integer> {
     @ArgGroup(multiplicity = "0..1")
     ThreadFlags threadFlags;
 
+    /**
+     * Null when the flag is absent, so an explicit {@code --threshold-ms 0} ("list every blocked
+     * thread") stays distinguishable from a plain summary request.
+     */
     @Option(
             names = {"--threshold-ms", "-t"},
-            description = "Threshold for blocked threads, default to 0")
-    long threshold = 0;
+            description =
+                    "Threshold for blocked threads in ms; an explicit value lists blocked threads "
+                            + "(0 means every blocked thread)")
+    Long threshold;
 
     @Option(
             names = {"--json"},
@@ -66,7 +72,7 @@ public class ThreadsCommand implements Callable<Integer> {
             return 1;
         }
 
-        if (threshold < 0) {
+        if (threshold != null && threshold < 0) {
             System.err.println(
                     "[jvm-mcp] Error: --threshold-ms must not be negative (got "
                             + threshold
@@ -75,6 +81,15 @@ public class ThreadsCommand implements Callable<Integer> {
         }
 
         ThreadFlags flags = threadFlags != null ? threadFlags : new ThreadFlags();
+
+        if (threshold != null && (flags.deadlocksOnly || flags.topCpu)) {
+            System.err.println(
+                    "[jvm-mcp] Error: --threshold-ms cannot be combined with --deadlocks or"
+                            + " --top-cpu.");
+            return 1;
+        }
+
+        long blockedThreshold = threshold != null ? threshold : 0L;
 
         try {
             AttachResult attachResult = attachService.attach(String.valueOf(pid));
@@ -116,10 +131,10 @@ public class ThreadsCommand implements Callable<Integer> {
                         return 0;
                     }
 
-                    if (threshold > 0 || flags.blockedOnly) {
+                    if (threshold != null || flags.blockedOnly) {
                         if (json) {
                             List<BlockedThreadDetail> blocked =
-                                    client.findBlockedThreads(threshold);
+                                    client.findBlockedThreads(blockedThreshold);
                             if (flags.dump) {
                                 ThreadDump dump =
                                         collectThreadDump(client, javaSpecificationVersion);
@@ -135,7 +150,7 @@ public class ThreadsCommand implements Callable<Integer> {
                             }
                             return 0;
                         }
-                        printBlockedThreads(client);
+                        printBlockedThreads(client, blockedThreshold);
                     }
 
                     if (flags.dump) {
@@ -161,7 +176,7 @@ public class ThreadsCommand implements Callable<Integer> {
                     if (!flags.blockedOnly
                             && !flags.deadlocksOnly
                             && !flags.dump
-                            && threshold == 0) {
+                            && threshold == null) {
                         printThreadSummary(client, javaSpecificationVersion);
                         printDeadlocks(client);
                     }
@@ -259,8 +274,9 @@ public class ThreadsCommand implements Callable<Integer> {
                 : client.getThreadDump(pid);
     }
 
-    private void printBlockedThreads(ThreadMXBeanClient client) throws Exception {
-        List<BlockedThreadDetail> blocked = client.findBlockedThreads(threshold);
+    private void printBlockedThreads(ThreadMXBeanClient client, long minBlockedMs)
+            throws Exception {
+        List<BlockedThreadDetail> blocked = client.findBlockedThreads(minBlockedMs);
 
         System.out.println("=".repeat(80));
         System.out.printf(" BLOCKED THREADS FOR PID %d (%d found)%n", pid, blocked.size());
