@@ -52,7 +52,7 @@ Only the latest release and active development branch receive security updates:
 5. **Resource Bounding & Execution Timeouts:**
    - Transport level: `BoundedLineReader` streams incoming stdio requests in fixed 8KB chunks, strictly counting UTF-8 bytes up to a hard ceiling of 4MB. Oversized lines are discarded and drained without accumulating in memory, completely preventing OOM attacks before line completion.
    - Diagnostic tools execute on virtual threads with an enforced 15-second timeout and bounded concurrency (8 slots), preventing hung sockets or blocking calls from freezing the MCP transport. `ToolRegistry` retains concurrency slots while cancelled workers finish and recovers orphaned permits after a 15-second grace period if a native call ignores interruption; `ToolRegistry` implements `AutoCloseable` for clean executor termination.
-   - Heap histogram inspection (`HeapHistogramReader`) enforces safe defaults (`topN = 50`), a maximum ceiling (`topN = 1000`), and caps parser processing at 100,000 lines.
+   - `HeapHistogramReader` defaults to 50 entries and caps the class list at 1,000. It parses class rows in the first 100,000 lines (including headers), then looks only for the JVM's `Total` line up to a hard limit of 1,000,000 lines overall. If the reader passes 100,000 lines without finding a valid total by the end of the scan, it reports truncation.
    - CLI and tool arguments are bounded against integer overflow and negative values via `ToolArgs`.
 
 6. **Algorithmic Complexity & ReDoS Defense:**

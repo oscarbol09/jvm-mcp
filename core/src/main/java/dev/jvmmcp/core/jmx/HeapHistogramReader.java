@@ -5,6 +5,7 @@ import dev.jvmmcp.core.model.ClassHistogramItem;
 import dev.jvmmcp.core.model.HeapHistogram;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.System.Logger;
@@ -12,6 +13,8 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.management.MBeanServerConnection;
 import javax.management.ObjectName;
 
@@ -27,6 +30,10 @@ public class HeapHistogramReader {
     public static final int DEFAULT_TOP_N = 50;
     public static final int MAX_TOP_N = 1000;
     private static final int MAX_PARSED_LINES = 100_000;
+    private static final int MAX_SCANNED_LINES = 1_000_000;
+    private static final Pattern TOTAL = Pattern.compile("\\s*Total\\s+(\\d+)\\s+(\\d+)\\s*");
+    private static final Pattern CLASS_ROW_PREFIX =
+            Pattern.compile("\\s*(\\d+):?\\s+(\\d+)\\s+(\\d+)\\s+(?=\\S)");
     private static final Logger LOGGER = System.getLogger(HeapHistogramReader.class.getName());
 
     /** Reads a live-only histogram using Attach first, with a JMX fallback. */
@@ -136,16 +143,17 @@ public class HeapHistogramReader {
         List<ClassHistogramItem> items = new ArrayList<>();
         long totalInstances = 0;
         long totalBytes = 0;
-        long parsedTotalInstances = 0;
-        long parsedTotalBytes = 0;
 
         try (BufferedReader reader =
                 new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
             String line;
             boolean headerFound = false;
-            int parsedLines = 0;
+            boolean footerFound = false;
+            int scannedLines = 0;
+            Matcher footer = TOTAL.matcher("");
+            Matcher row = CLASS_ROW_PREFIX.matcher("");
 
-            while (true) {
+            while (scannedLines < MAX_SCANNED_LINES) {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new InterruptedException("Heap histogram parsing interrupted");
                 }
@@ -153,49 +161,39 @@ public class HeapHistogramReader {
                 if (line == null) {
                     break;
                 }
-                if (++parsedLines > MAX_PARSED_LINES) {
-                    break;
-                }
-                line = line.trim();
-                if (line.startsWith("---")
-                        || (line.contains("instances") && line.contains("bytes"))) {
-                    headerFound = true;
-                    continue;
-                }
-                if (!headerFound || line.isBlank()) {
+                scannedLines++;
+                if (!headerFound) {
+                    headerFound =
+                            line.stripLeading().startsWith("---")
+                                    || (line.contains("instances") && line.contains("bytes"));
                     continue;
                 }
 
-                if (line.startsWith("Total")) {
-                    String[] totalParts = line.split("\\s+");
-                    if (totalParts.length >= 3) {
-                        try {
-                            totalInstances = Long.parseLong(totalParts[1]);
-                            totalBytes = Long.parseLong(totalParts[2]);
-                        } catch (NumberFormatException e) {
-                            LOGGER.log(
-                                    Logger.Level.DEBUG,
-                                    "Could not parse the totals line of the class histogram: "
-                                            + line,
-                                    e);
-                        }
+                if (footer.reset(line).matches()) {
+                    try {
+                        long instances = Long.parseLong(footer.group(1));
+                        totalBytes = Long.parseLong(footer.group(2));
+                        totalInstances = instances;
+                        footerFound = true;
+                        break;
+                    } catch (NumberFormatException e) {
+                        LOGGER.log(Logger.Level.DEBUG, "Invalid histogram totals: " + line, e);
                     }
                     continue;
                 }
 
-                String[] parts = line.split("\\s+", 4);
-                if (parts.length >= 4) {
+                // A missing footer is recoverable only if we counted rows beyond the top N too.
+                if (scannedLines <= MAX_PARSED_LINES && row.reset(line).lookingAt()) {
                     try {
-                        String rankStr = parts[0].replace(":", "");
-                        int rank = Integer.parseInt(rankStr);
-                        long instances = Long.parseLong(parts[1]);
-                        long bytes = Long.parseLong(parts[2]);
-                        String className = normalizeClassName(parts[3]);
-
-                        parsedTotalInstances += instances;
-                        parsedTotalBytes += bytes;
+                        int rank = Integer.parseInt(line, row.start(1), row.end(1), 10);
+                        long instances = Long.parseLong(line, row.start(2), row.end(2), 10);
+                        long bytes = Long.parseLong(line, row.start(3), row.end(3), 10);
+                        totalInstances += instances;
+                        totalBytes += bytes;
 
                         if (items.size() < effectiveTopN) {
+                            String className =
+                                    normalizeClassName(line.substring(row.end()).stripTrailing());
                             items.add(ClassHistogramItem.of(rank, instances, bytes, className));
                         }
                     } catch (NumberFormatException e) {
@@ -206,11 +204,12 @@ public class HeapHistogramReader {
                     }
                 }
             }
-        }
-
-        if (totalBytes == 0) {
-            totalBytes = parsedTotalBytes;
-            totalInstances = parsedTotalInstances;
+            if (!footerFound && scannedLines > MAX_PARSED_LINES) {
+                throw new IOException(
+                        "Heap histogram truncated: no valid Total line after scanning "
+                                + scannedLines
+                                + " lines");
+            }
         }
 
         double totalMb = totalBytes / (1024.0 * 1024.0);
