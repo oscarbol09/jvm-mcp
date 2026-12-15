@@ -266,16 +266,59 @@
       }
     }
 
+    .panel-switcher { display: none; }
+
     @media (max-width: 1024px) {
       .workspace-grid {
         grid-template-columns: 1fr;
       }
-      .panel-telemetry, .panel-terminal {
-        display: none !important;
+      .panel-switcher {
+        display: flex;
+        flex-shrink: 0;
+        gap: 0.35rem;
+        padding: 0.4rem 0.65rem;
+        background: var(--bg-surface);
+        border-bottom: 1px solid var(--border-subtle);
       }
-      .panel-chat {
-        grid-column: 1 / -1;
+      .panel-switcher [role="tab"] {
+        flex: 1;
+        min-width: 0;
+        min-height: 36px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 5px;
+        background: var(--bg-card);
+        color: var(--text-muted);
+        font: inherit;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
       }
+      .panel-switcher [role="tab"][aria-selected="true"] {
+        border-color: var(--border-accent);
+        background: #172033;
+        color: #bfdbfe;
+      }
+      .panel-switcher [role="tab"]:focus-visible {
+        outline: 2px solid #60a5fa;
+        outline-offset: 2px;
+      }
+      .workspace-grid .panel-view:not(.mobile-active) { display: none; }
+      .panel-chat { grid-column: 1 / -1; }
+    }
+
+    @media (max-width: 600px) {
+      .topbar { padding: 0 0.55rem; }
+      .runtime-meta, .version-pill, .btn-label { display: none; }
+      .top-actions { gap: 0.25rem; }
+      .top-actions .btn {
+        width: 34px;
+        height: 34px;
+        justify-content: center;
+        padding: 0;
+      }
+      .scenario-ribbon { padding: 0 0.55rem; }
+      .panel-switcher { padding: 0.35rem 0.45rem; }
+      .panel-switcher [role="tab"] { font-size: 0.68rem; }
     }
 
     /* Panel Commons */
@@ -730,17 +773,17 @@
     </div>
 
     <div class="top-actions">
-      <button class="btn btn-amber" onclick="openModal('claude')">
+      <button class="btn btn-amber" type="button" aria-haspopup="dialog" aria-label="Claude Desktop setup" onclick="openModal('claude')">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>
-        Claude Desktop
+        <span class="btn-label">Claude Desktop</span>
       </button>
-      <button class="btn" onclick="openModal('cursor')">
+      <button class="btn" type="button" aria-haspopup="dialog" aria-label="Cursor IDE setup" onclick="openModal('cursor')">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
-        Cursor IDE
+        <span class="btn-label">Cursor IDE</span>
       </button>
-      <a href="https://github.com/oscarbol09/jvm-mcp" target="_blank" class="btn btn-primary">
+      <a href="https://github.com/oscarbol09/jvm-mcp" target="_blank" rel="noopener noreferrer" aria-label="Open JVM-MCP on GitHub" class="btn btn-primary">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/></svg>
-        GitHub
+        <span class="btn-label">GitHub</span>
       </a>
     </div>
   </header>
@@ -777,11 +820,17 @@
     </button>
   </div>
 
+  <div class="panel-switcher" role="tablist" aria-label="JVM workspace panels">
+    <button id="tab-chat" type="button" role="tab" aria-controls="panel-chat" aria-selected="true" tabindex="0" onclick="selectPanel('chat')">Assistant</button>
+    <button id="tab-terminal" type="button" role="tab" aria-controls="panel-terminal" aria-selected="false" tabindex="-1" onclick="selectPanel('terminal')">Protocol</button>
+    <button id="tab-telemetry" type="button" role="tab" aria-controls="panel-telemetry" aria-selected="false" tabindex="-1" onclick="selectPanel('telemetry')">Telemetry</button>
+  </div>
+
   <!-- 3. Tri-Pane Workspace -->
   <main class="workspace-grid">
 
     <!-- Column 1: AI Assistant Client -->
-    <section class="panel-view panel-chat">
+    <section class="panel-view panel-chat mobile-active" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" tabindex="0">
       <div class="panel-bar">
         <div class="panel-bar-title">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
@@ -807,8 +856,8 @@
           <button class="prompt-chip" onclick="submitPrompt('Inspect HikariCP connection pool saturation')">hikari</button>
         </div>
         <div class="input-box-row">
-          <input type="text" id="userInput" class="composer-input" placeholder="Ask AI assistant about running JVM..." onkeydown="if(event.key==='Enter') executeUserPrompt()">
-          <button class="btn btn-primary" onclick="executeUserPrompt()">
+          <input type="text" id="userInput" class="composer-input" aria-label="Ask the assistant about a running JVM" placeholder="Ask AI assistant about running JVM..." onkeydown="if(event.key==='Enter') executeUserPrompt()">
+          <button class="btn btn-primary" type="button" aria-label="Send message" onclick="executeUserPrompt()">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
           </button>
         </div>
@@ -816,7 +865,7 @@
     </section>
 
     <!-- Column 2: Stdio Engine Terminal -->
-    <section class="panel-view panel-terminal">
+    <section class="panel-view panel-terminal" id="panel-terminal" role="tabpanel" aria-labelledby="tab-terminal" tabindex="0">
       <div class="panel-bar">
         <div class="panel-bar-title">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
@@ -842,13 +891,13 @@
             <span class="frame-dir-res">← INITIALIZE RESULT</span>
             <span style="color: var(--text-dim);">14:24:00</span>
           </div>
-          <div class="frame-json">{ <span class="json-k">"serverInfo"</span>: { <span class="json-k">"name"</span>: <span class="json-s">"jvm-mcp"</span>, <span class="json-k">"version"</span>: <span class="json-s">"1.2.0"</span> }, <span class="json-k">"capabilities"</span>: { <span class="json-k">"tools"</span>: { <span class="json-k">"count"</span>: <span class="json-n">15</span> } } }</div>
+          <div class="frame-json">{ <span class="json-k">"protocolVersion"</span>: <span class="json-s">"2024-11-05"</span>, <span class="json-k">"capabilities"</span>: { <span class="json-k">"tools"</span>: {} }, <span class="json-k">"serverInfo"</span>: { <span class="json-k">"name"</span>: <span class="json-s">"jvm-mcp"</span>, <span class="json-k">"version"</span>: <span class="json-s">"1.2.0"</span> } }</div>
         </div>
       </div>
     </section>
 
     <!-- Column 3: Target JVM Telemetry -->
-    <section class="panel-view panel-telemetry">
+    <section class="panel-view panel-telemetry" id="panel-telemetry" role="tabpanel" aria-labelledby="tab-telemetry" tabindex="0">
       <div class="panel-bar">
         <div class="panel-bar-title">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect><rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect><line x1="6" y1="6" x2="6.01" y2="6"></line><line x1="6" y1="18" x2="6.01" y2="18"></line></svg>
@@ -948,18 +997,18 @@
 </div>
 
 <!-- Config Modal -->
-<div class="modal-backdrop" id="modalBackdrop" onclick="if(event.target===this) closeModal()">
-  <div class="modal-pane">
+<div class="modal-backdrop" id="modalBackdrop" aria-hidden="true" onclick="if(event.target===this) closeModal()">
+  <div class="modal-pane" role="dialog" aria-modal="true" aria-labelledby="modalTitleText" aria-describedby="modalHelpText" tabindex="-1">
     <div class="modal-top">
       <span id="modalTitleText">Claude Desktop Setup</span>
-      <button class="btn" style="padding: 0.15rem 0.45rem;" onclick="closeModal()">✕</button>
+      <button id="modalCloseButton" class="btn" type="button" aria-label="Close setup dialog" style="padding: 0.15rem 0.45rem;" onclick="closeModal()">✕</button>
     </div>
     <div class="modal-content">
       <p style="font-size: 0.78rem; color: var(--text-muted);" id="modalHelpText">
         Add JVM-MCP to your <code style="color: #93c5fd;">claude_desktop_config.json</code>:
       </p>
       <div class="snippet-box">
-        <button class="btn" style="position: absolute; top: 0.5rem; right: 0.5rem; font-size: 0.68rem;" onclick="copySnippet()">Copy</button>
+        <button class="btn" type="button" style="position: absolute; top: 0.5rem; right: 0.5rem; font-size: 0.68rem;" onclick="copySnippet()">Copy</button>
         <pre id="snippetPre"></pre>
       </div>
       <p style="font-size: 0.72rem; color: var(--text-dim);">
@@ -973,6 +1022,32 @@
 
 <script>
   let rpcId = 1;
+
+  const panelNames = ['chat', 'terminal', 'telemetry'];
+  function selectPanel(name, moveFocus = false) {
+    if (!panelNames.includes(name)) return;
+    panelNames.forEach((panelName) => {
+      const tab = document.getElementById(`tab-${panelName}`);
+      const panel = document.getElementById(`panel-${panelName}`);
+      const isActive = panelName === name;
+      tab.setAttribute('aria-selected', String(isActive));
+      tab.tabIndex = isActive ? 0 : -1;
+      panel.classList.toggle('mobile-active', isActive);
+    });
+    if (moveFocus) document.getElementById(`tab-${name}`).focus();
+  }
+
+  document.querySelector('[role="tablist"]').addEventListener('keydown', (event) => {
+    const currentIndex = panelNames.indexOf(document.activeElement.id.replace('tab-', ''));
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % panelNames.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex + panelNames.length - 1) % panelNames.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = panelNames.length - 1;
+    else return;
+    event.preventDefault();
+    selectPanel(panelNames[nextIndex], true);
+  });
 
   const appState = {
     pid: 45231,
@@ -1089,6 +1164,8 @@
   }
 
   function dispatchRpcResponse(id, result) {
+    // MCP text content carries serialized JSON inside the JSON-RPC envelope.
+    const text = JSON.stringify(result);
     const now = new Date().toTimeString().split(' ')[0];
     const resCard = document.createElement('div');
     resCard.className = 'frame-card';
@@ -1097,7 +1174,7 @@
         <span class="frame-dir-res">← JSON-RPC RESPONSE #${id}</span>
         <span style="color: var(--text-dim);">${now}</span>
       </div>
-      <div class="frame-json">{ <span class="json-k">"jsonrpc"</span>: <span class="json-s">"2.0"</span>, <span class="json-k">"id"</span>: <span class="json-n">${id}</span>, <span class="json-k">"result"</span>: { <span class="json-k">"content"</span>: [{ <span class="json-k">"type"</span>: <span class="json-s">"text"</span>, <span class="json-k">"text"</span>: ${colorizeJson(JSON.stringify(result))} }] } }</div>
+      <div class="frame-json">{ <span class="json-k">"jsonrpc"</span>: <span class="json-s">"2.0"</span>, <span class="json-k">"id"</span>: <span class="json-n">${id}</span>, <span class="json-k">"result"</span>: { <span class="json-k">"content"</span>: [{ <span class="json-k">"type"</span>: <span class="json-s">"text"</span>, <span class="json-k">"text"</span>: ${colorizeJson(JSON.stringify(text))} }] } }</div>
     `;
     const feed = document.getElementById('terminalFeed');
     feed.appendChild(resCard);
@@ -1154,6 +1231,57 @@
     }, timeline + 40);
   }
 
+  const MEBIBYTE = 1024 * 1024;
+
+  function memoryUsage(usedMb, maxMb) {
+    const usedBytes = Math.round(usedMb * MEBIBYTE);
+    const maxBytes = maxMb < 0 ? -1 : Math.round(maxMb * MEBIBYTE);
+    return {
+      initBytes: 0,
+      usedBytes,
+      committedBytes: maxBytes > 0 ? maxBytes : usedBytes,
+      maxBytes,
+      usedPercent: maxMb > 0 ? Math.round((usedMb / maxMb) * 10000) / 100 : -1,
+      usedMb,
+      maxMb
+    };
+  }
+
+  function memorySummary(heapUsedMb, oldUsedMb, level, recommendation) {
+    const heapMaxMb = 2500;
+    const oldMaxMb = 2000;
+    const heapRatio = heapUsedMb / heapMaxMb;
+    const collectionCount = level === 'CRITICAL' ? 642 : 128;
+    const collectionTimeMs = level === 'CRITICAL' ? 48200 : 8600;
+    return {
+      pid: 45231,
+      heap: memoryUsage(heapUsedMb, heapMaxMb),
+      nonHeap: memoryUsage(186, -1),
+      pools: [
+        { name: 'G1 Eden Space', type: 'HEAP', usage: memoryUsage(Math.max(0, heapUsedMb - oldUsedMb - 200), 1500), peakUsage: memoryUsage(920, 1500) },
+        { name: 'G1 Old Gen', type: 'HEAP', usage: memoryUsage(oldUsedMb, oldMaxMb), peakUsage: memoryUsage(oldUsedMb, oldMaxMb) },
+        { name: 'Metaspace', type: 'NON_HEAP', usage: memoryUsage(186, 512), peakUsage: memoryUsage(194, 512) }
+      ],
+      garbageCollectors: [
+        { name: 'G1 Young Generation', collectionCount, collectionTimeMs, memoryPoolNames: ['G1 Eden Space', 'G1 Survivor Space'] },
+        { name: 'G1 Old Generation', collectionCount: 3, collectionTimeMs: level === 'CRITICAL' ? 12400 : 250, memoryPoolNames: ['G1 Old Gen'] }
+      ],
+      pressure: {
+        level,
+        heapUsageRatio: heapRatio,
+        metaspaceUsageRatio: 0.36,
+        totalGcTimeMs: collectionTimeMs + (level === 'CRITICAL' ? 12400 : 250),
+        totalGcCount: collectionCount + 3,
+        recommendation
+      },
+      classLoading: { loadedClassCount: 18420, totalLoadedClasses: 19104, unloadedClassCount: 684 },
+      bufferPools: [
+        { name: 'direct', count: 12, totalCapacityBytes: 67108864, memoryUsedBytes: 67108864 },
+        { name: 'mapped', count: 0, totalCapacityBytes: 0, memoryUsedBytes: 0 }
+      ]
+    };
+  }
+
   // Concrete Scenario Implementations (Decoupled from Event Triggers)
   function runDeadlockScenario(promptText) {
     runScenarioWorkflow({
@@ -1168,19 +1296,22 @@
           tool: "get_thread_diagnostics",
           args: { pid: 45231, topCpuLimit: 5 },
           result: {
-            threadCount: 154,
-            states: { RUNNABLE: 82, WAITING: 62, TIMED_WAITING: 4, BLOCKED: 6 },
-            deadlocks: [
-              {
-                thread: "order-worker-3 (id=42)",
-                blockedOn: "ReentrantLock@0x7f8a12",
-                heldBy: "inventory-sync-1 (id=88)"
-              },
-              {
-                thread: "inventory-sync-1 (id=88)",
-                blockedOn: "ReentrantLock@0x3b4c91",
-                heldBy: "order-worker-3 (id=42)"
-              }
+            summary: {
+              pid: 45231, totalCount: 154, daemonCount: 132, peakCount: 168,
+              totalStartedCount: 2543, runnableCount: 82, blockedCount: 6,
+              waitingCount: 62, timedWaitingCount: 4, virtualThreads: null
+            },
+            deadlocks: {
+              status: "DETECTED",
+              deadlockCount: 2,
+              chain: [
+                { threadId: 42, threadName: "order-worker-3", state: "BLOCKED", waitingToAcquire: "java.util.concurrent.locks.ReentrantLock$NonfairSync@7f8a12 (owned by thread 88)", lockOwnerId: 88, lockOwnerName: "inventory-sync-1", stackTop: "dev.jvmmcp.demo.OrderService.reserve(OrderService.java:84)" },
+                { threadId: 88, threadName: "inventory-sync-1", state: "BLOCKED", waitingToAcquire: "java.util.concurrent.locks.ReentrantLock$NonfairSync@3b4c91 (owned by thread 42)", lockOwnerId: 42, lockOwnerName: "order-worker-3", stackTop: "dev.jvmmcp.demo.InventorySync.reconcile(InventorySync.java:51)" }
+              ],
+              recommendation: "Deadlock detected among threads 'order-worker-3' (ID 42) and 'inventory-sync-1' (ID 88). Inspect competing synchronization locks and enforce a consistent lock acquisition order."
+            },
+            topCpuThreads: [
+              { threadId: 42, threadName: "order-worker-3", state: "BLOCKED", lockName: "java.util.concurrent.locks.ReentrantLock$NonfairSync@7f8a12", lockOwnerId: 88, lockOwnerName: "inventory-sync-1", blockedTimeMs: 48200, blockedCount: 24, waitedTimeMs: 0, waitedCount: 0, inNative: false, suspended: false, stackTrace: [], cpuTimeNs: 1842000000, userTimeNs: 1620000000 }
             ]
           }
         },
@@ -1188,8 +1319,8 @@
           tool: "get_blocked_threads",
           args: { pid: 45231, threshold_ms: 5000 },
           result: [
-            { threadId: 42, threadName: "order-worker-3", blockedDurationMs: 48200 },
-            { threadId: 88, threadName: "inventory-sync-1", blockedDurationMs: 48190 }
+            { threadId: 42, threadName: "order-worker-3", blockedTimeMs: 48200, blockedCount: 24, lockName: "java.util.concurrent.locks.ReentrantLock$NonfairSync@7f8a12", lockOwnerId: 88, lockOwnerName: "inventory-sync-1", stackTrace: [{ className: "dev.jvmmcp.demo.OrderService", methodName: "reserve", fileName: "OrderService.java", lineNumber: 84, isNativeMethod: false }] },
+            { threadId: 88, threadName: "inventory-sync-1", blockedTimeMs: 48190, blockedCount: 19, lockName: "java.util.concurrent.locks.ReentrantLock$NonfairSync@3b4c91", lockOwnerId: 42, lockOwnerName: "order-worker-3", stackTrace: [{ className: "dev.jvmmcp.demo.InventorySync", methodName: "reconcile", fileName: "InventorySync.java", lineNumber: 51, isNativeMethod: false }] }
           ]
         }
       ],
@@ -1217,21 +1348,22 @@
         {
           tool: "get_memory_summary",
           args: { pid: 45231 },
-          result: {
-            heap: { usedMb: 2420, maxMb: 2500, oldGenPressureRatio: 0.94 },
-            pressureRecommendation: "CRITICAL: Old Generation memory exceeds 90% threshold."
-          }
+          result: memorySummary(2420, 1880, "CRITICAL", "CRITICAL: Heap and old-generation usage are near their configured limits. Investigate retained objects and reduce allocation pressure.")
         },
         {
           tool: "get_heap_histogram",
           args: { pid: 45231, limit: 4, liveOnly: false },
           result: {
+            pid: 45231,
             totalInstances: 8420194,
-            histogram: [
-              { rank: 1, class: "byte[]", instances: 124500, sizeMb: 940 },
-              { rank: 2, class: "java.util.concurrent.ConcurrentHashMap$Node", instances: 3410000, sizeMb: 512 },
-              { rank: 3, class: "dev.jvmmcp.demo.model.OrderAuditRecord", instances: 2100000, sizeMb: 280 }
-            ]
+            totalBytes: 2537550720,
+            totalMegabytes: 2419.98,
+            topClasses: [
+              { rank: 1, instances: 124500, bytes: 985661440, megabytes: 940, className: "byte[]" },
+              { rank: 2, instances: 3410000, bytes: 536870912, megabytes: 512, className: "java.util.concurrent.ConcurrentHashMap$Node" },
+              { rank: 3, instances: 2100000, bytes: 293601280, megabytes: 280, className: "dev.jvmmcp.demo.model.OrderAuditRecord" }
+            ],
+            liveOnly: false
           }
         }
       ],
@@ -1263,18 +1395,26 @@
               {
                 poolName: "primaryDS",
                 activeConnections: 10,
+                idleConnections: 0,
                 totalConnections: 10,
                 threadsAwaitingConnection: 42,
-                acquireLatencyMs: 4850
+                maximumPoolSize: 10,
+                saturationRatio: 1.0,
+                health: {
+                  poolName: "primaryDS",
+                  status: "EXHAUSTED",
+                  recommendation: "CRITICAL: True Connection Starvation detected. Pool is fully active and 42 thread(s) are blocked. Investigate connection leaks or increase maximumPoolSize."
+                }
               }
-            ]
+            ],
+            note: null
           }
         }
       ],
       assistantHtml: `
         <strong>HikariCP Connection Starvation Detected:</strong>
         <div class="callout-box critical">
-          Pool <code>primaryDS</code> is fully saturated (<strong>10/10 active connections</strong>). 42 worker threads are starved awaiting connections with acquire latency spiking to <strong>4.85 seconds</strong>.
+          Pool <code>primaryDS</code> is fully saturated (<strong>10/10 active connections</strong>). 42 worker threads are waiting for connections. The pool health report marks the state as <strong>EXHAUSTED</strong>.
         </div>
         <strong>Remediation:</strong> Audit long-running transactions holding connections open and tune <code>spring.datasource.hikari.maximum-pool-size</code>.
       `
@@ -1289,32 +1429,40 @@
         {
           tool: "find_missing_indexes",
           args: { url: "jdbc:postgresql://localhost:5432/orders_db", user: "app_user", password: "***" },
-          result: [
-            {
-              table: "orders",
-              seqScanCount: 420800,
-              estimatedRows: 4210000,
-              tableSizeMb: 840,
-              recommendation: "High sequential scan count on 840MB table."
-            }
-          ]
+          result: {
+            candidates: [
+              {
+                tableName: "orders",
+                seqScanCount: 420800,
+                seqTupRead: 4210000,
+                idxScanCount: 1200,
+                idxTupFetch: 12300
+              }
+            ]
+          }
         },
         {
           tool: "find_slow_queries",
           args: { url: "jdbc:postgresql://localhost:5432/orders_db", limit: 1 },
-          result: [
-            {
-              query: "SELECT * FROM orders WHERE customer_id = $1 AND status = 'PENDING'",
-              calls: 84200,
-              totalTimeMs: 1420500
-            }
-          ]
+          result: {
+            pgStatStatementsAvailable: true,
+            slowQueries: [
+              {
+                query: "SELECT * FROM orders WHERE customer_id = $1 AND status = 'PENDING'",
+                calls: 84200,
+                totalTimeMs: 1420500,
+                meanTimeMs: 16.87,
+                maxTimeMs: 98.42,
+                rows: 84200
+              }
+            ]
+          }
         }
       ],
       assistantHtml: `
         <strong>PostgreSQL Optimization Opportunities:</strong>
         <div class="callout-box warning">
-          Table <code>orders</code> (4.2M rows) has accumulated <strong>420,800 sequential scans</strong>. Adding an index resolves 1,420 seconds of cumulative query time:
+          Table <code>orders</code> has accumulated <strong>420,800 sequential scans</strong> and 4.21M sequentially read tuples. The example slow query has accumulated about 1,420 seconds of execution time:
         </div>
         <code style="display:block; padding: 0.35rem; background: #0b0f19; border-radius: 4px; font-family: var(--font-mono); font-size: 0.72rem; margin-top: 0.3rem; color: #93c5fd;">CREATE INDEX idx_orders_customer_status ON orders(customer_id, status);</code>
       `
@@ -1330,10 +1478,16 @@
           tool: "get_bean_detail",
           args: { pid: 45231, beanName: "orderService" },
           result: {
-            beanName: "orderService",
-            type: "dev.jvmmcp.demo.service.OrderServiceImpl",
-            scope: "singleton",
-            dependencies: ["orderRepository", "paymentGateway", "inventoryClient"]
+            contextId: "application",
+            bean: {
+              name: "orderService",
+              aliases: [],
+              scope: "singleton",
+              type: "dev.jvmmcp.demo.service.OrderServiceImpl",
+              resource: "file [OrderServiceImpl.class]",
+              dependencies: ["orderRepository", "paymentGateway", "inventoryClient"]
+            },
+            matchedBy: "EXACT"
           }
         }
       ],
@@ -1355,8 +1509,12 @@
           tool: "get_thread_diagnostics",
           args: { pid: 45231, includeVirtualThreads: true },
           result: {
-            summary: { pid: 45231, totalCount: 148, virtualThreads: { totalCount: 12450 } },
-            deadlocks: [],
+            summary: {
+              pid: 45231, totalCount: 148, daemonCount: 126, peakCount: 162,
+              totalStartedCount: 2164, runnableCount: 88, blockedCount: 4,
+              waitingCount: 43, timedWaitingCount: 13, virtualThreads: { totalCount: 12450 }
+            },
+            deadlocks: { status: "NONE", deadlockCount: 0, chain: [], recommendation: "No deadlocks detected. All monitored threads are operating normally." },
             topCpuThreads: []
           }
         }
@@ -1388,10 +1546,7 @@
         {
           tool: "get_memory_summary",
           args: { pid: 45231 },
-          result: {
-            heap: { usedMb: 1290, maxMb: 2500, oldGenPressureRatio: 0.22 },
-            pressureRecommendation: "NORMAL: All memory pools and GC metrics healthy."
-          }
+          result: memorySummary(1290, 450, "NORMAL", "NORMAL: Memory pools and GC metrics are within healthy ranges.")
         }
       ],
       assistantHtml: `
@@ -1413,7 +1568,7 @@
           tool: "list_jvms",
           args: {},
           result: [
-            { pid: 45231, mainClass: "dev.jvmmcp.demo.OrderServiceApplication", jvmVersion: "21.0.12+7-LTS", isManageable: true }
+            { pid: 45231, displayName: "OrderServiceApplication", mainClass: "dev.jvmmcp.demo.OrderServiceApplication", javaVersion: "21.0.12+7-LTS", framework: "SPRING_BOOT", isAttachable: true }
           ]
         }
       ],
@@ -1433,10 +1588,7 @@
         {
           tool: "get_memory_summary",
           args: { pid: 45231 },
-          result: {
-            heap: { usedMb: 1290, maxMb: 2500, oldGenPressureRatio: 0.51 },
-            pressureRecommendation: "NORMAL: Heap operating within standard parameters."
-          }
+          result: memorySummary(1290, 450, "NORMAL", "NORMAL: Heap and memory-pool usage are within standard parameters.")
         }
       ],
       assistantHtml: `
@@ -1525,12 +1677,15 @@
   }
 }`;
 
+  let modalTrigger = null;
+
   function openModal(client) {
     const backdrop = document.getElementById('modalBackdrop');
     const title = document.getElementById('modalTitleText');
     const desc = document.getElementById('modalHelpText');
     const pre = document.getElementById('snippetPre');
 
+    modalTrigger = document.activeElement;
     if (client === 'claude') {
       title.innerText = 'Claude Desktop Setup';
       desc.innerHTML = 'Add to your <code style="color: #93c5fd;">claude_desktop_config.json</code>:';
@@ -1541,11 +1696,45 @@
       pre.innerText = cursorConfigSnippet;
     }
     backdrop.classList.add('open');
+    backdrop.setAttribute('aria-hidden', 'false');
+    document.getElementById('modalCloseButton').focus();
   }
 
   function closeModal() {
-    document.getElementById('modalBackdrop').classList.remove('open');
+    const backdrop = document.getElementById('modalBackdrop');
+    if (!backdrop.classList.contains('open')) return;
+    backdrop.classList.remove('open');
+    backdrop.setAttribute('aria-hidden', 'true');
+    if (modalTrigger && modalTrigger.isConnected) modalTrigger.focus();
+    modalTrigger = null;
   }
+
+  document.addEventListener('keydown', (event) => {
+    const backdrop = document.getElementById('modalBackdrop');
+    if (!backdrop.classList.contains('open')) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeModal();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusable = [...backdrop.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((element) => element.getClientRects().length > 0);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      backdrop.querySelector('[role="dialog"]').focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !backdrop.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !backdrop.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
 
   function copySnippet() {
     const txt = document.getElementById('snippetPre').innerText;
