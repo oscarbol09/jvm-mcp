@@ -226,6 +226,44 @@ class McpDispatcherTest {
         assertThat(tools.get(0).get("name")).isEqualTo("mock_tool");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"\"unknown\"", "\"\"", "\"   \""})
+    @DisplayName("tools/list rejects any non-null cursor with -32602 because it never issues one")
+    @SuppressWarnings("unchecked")
+    void testToolsListRejectsUnknownCursor(String cursorJson) {
+        String line =
+                "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/list\",\"params\":{\"cursor\":"
+                        + cursorJson
+                        + "}}";
+        Map<String, Object> resp = dispatchRequiredMap(line);
+
+        assertThat(resp).containsKey("error").doesNotContainKey("result");
+        assertThat(resp.get("id")).isEqualTo(101);
+        Map<String, Object> error = (Map<String, Object>) resp.get("error");
+        assertThat(error.get("code")).isEqualTo(-32602);
+        assertThat((String) error.get("message")).contains("unknown pagination cursor");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "",
+                ",\"params\":{}",
+                ",\"params\":{\"cursor\":null}",
+            })
+    @DisplayName("tools/list without a cursor (no params, {} or cursor: null) returns the tools")
+    @SuppressWarnings("unchecked")
+    void testToolsListWithoutCursorReturnsTools(String paramsJson) {
+        String line =
+                "{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"tools/list\"" + paramsJson + "}";
+        Map<String, Object> resp = dispatchRequiredMap(line);
+
+        assertThat(resp).containsKey("result").doesNotContainKey("error");
+        Map<String, Object> result = (Map<String, Object>) resp.get("result");
+        assertThat((List<Map<String, Object>>) result.get("tools")).hasSize(1);
+        assertThat(result).doesNotContainKey("nextCursor");
+    }
+
     @Test
     @DisplayName("dispatch handles tools/call properly")
     void testToolsCallSuccess() {

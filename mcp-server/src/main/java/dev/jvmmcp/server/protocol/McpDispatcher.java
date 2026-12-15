@@ -277,6 +277,11 @@ public class McpDispatcher {
                     && !(params.get("cursor") instanceof String)) {
                 return invalidParamsError("Invalid params: 'cursor' must be a string");
             }
+            // tools/list is not paginated and never issues a nextCursor, so any cursor a
+            // client sends is unknown. The MCP pagination spec requires -32602 for those.
+            if (params.get("cursor") != null) {
+                return invalidParamsError("Invalid params: unknown pagination cursor");
+            }
             return Map.of("tools", toolRegistry.getToolsList());
         }
 
