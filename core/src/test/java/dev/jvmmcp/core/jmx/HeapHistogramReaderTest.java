@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import dev.jvmmcp.core.model.HeapHistogram;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import javax.management.MBeanServerConnection;
@@ -248,9 +249,10 @@ class HeapHistogramReaderTest {
         assertThat(emptyResult.topClasses()).isEmpty();
     }
 
-    @Test
-    @DisplayName("parseHistogramStream calculates totals from item sums when Total line is missing")
-    void shouldCalculateTotalsWhenFooterMissing() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"0, 2", "1, 1"})
+    @DisplayName("Without a Total line, include rows outside the top N in the sums")
+    void shouldCalculateTotalsWhenFooterMissing(int topN, int expectedSize) throws Exception {
         String noFooterOutput =
                 """
              num     #instances         #bytes  class name
@@ -263,11 +265,93 @@ class HeapHistogramReaderTest {
         ByteArrayInputStream in =
                 new ByteArrayInputStream(noFooterOutput.getBytes(StandardCharsets.UTF_8));
 
-        HeapHistogram histogram = reader.parseHistogramStream(in, 123L, 0); // topN <= 0 returns all
+        HeapHistogram histogram = reader.parseHistogramStream(in, 123L, topN);
 
-        assertThat(histogram.topClasses()).hasSize(2);
+        assertThat(histogram.topClasses()).hasSize(expectedSize);
         assertThat(histogram.totalInstances()).isEqualTo(30L);
         assertThat(histogram.totalBytes()).isEqualTo(300L);
+    }
+
+    @Test
+    void shouldIgnoreRowsBeforeTheHeaderAndKeepClassNamesContainingHeaderLabels() throws Exception {
+        String output =
+                """
+                1:  1  16 com.example.BeforeHeader
+                num #instances #bytes class name
+                1: 10 320 com.example.instances_bytes_Cache
+                2:  2  64 java.lang.String
+                """;
+        var in = new ByteArrayInputStream(output.getBytes(StandardCharsets.UTF_8));
+
+        HeapHistogram histogram = new HeapHistogramReader().parseHistogramStream(in, 123L, 1);
+
+        assertThat(histogram.topClasses()).hasSize(1);
+        assertThat(histogram.topClasses().getFirst().className())
+                .isEqualTo("com.example.instances_bytes_Cache");
+        assertThat(histogram.totalInstances()).isEqualTo(12);
+        assertThat(histogram.totalBytes()).isEqualTo(384);
+    }
+
+    @Test
+    void shouldReadJvmTotalsBeyondTheClassParsingLimit() throws Exception {
+        var output = new StringBuilder("num #instances #bytes class name\n---\n");
+        for (int i = 1; i <= 100_001; i++) {
+            output.append(i).append(": 1 16 Class").append(i).append('\n');
+        }
+        output.append("   Total 100001 1600016\n");
+        var in = new ByteArrayInputStream(output.toString().getBytes(StandardCharsets.UTF_8));
+
+        HeapHistogram histogram = new HeapHistogramReader().parseHistogramStream(in, 123L, 1);
+
+        assertThat(histogram.totalInstances()).isEqualTo(100_001);
+        assertThat(histogram.totalBytes()).isEqualTo(1_600_016);
+        assertThat(histogram.totalMegabytes()).isEqualTo(1.53);
+        assertThat(histogram.topClasses()).hasSize(1);
+        assertThat(histogram.topClasses().getFirst().className()).isEqualTo("Class1");
+    }
+
+    @Test
+    void shouldSumTheLastParsedLineWhenTheStreamEndsAtTheLimit() throws Exception {
+        String output = "---\n1: 1 16 A\n" + "\n".repeat(99_997) + "2: 2 32 B\n";
+        var in = new ByteArrayInputStream(output.getBytes(StandardCharsets.UTF_8));
+
+        HeapHistogram histogram = new HeapHistogramReader().parseHistogramStream(in, 123L, 1);
+
+        assertThat(histogram.topClasses()).hasSize(1);
+        assertThat(histogram.totalInstances()).isEqualTo(3);
+        assertThat(histogram.totalBytes()).isEqualTo(48);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Total 2 invalid\n", "Total 2\n", "Total 2 9223372036854775808\n"})
+    void shouldRejectPartialSumsWhenTheFooterIsUnavailable(String footer) {
+        String output = "---\n1: 1 16 A\n" + "\n".repeat(99_998) + "2: 1 16 B\n" + footer;
+        var in = new ByteArrayInputStream(output.getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> new HeapHistogramReader().parseHistogramStream(in, 123L, 1))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("truncated");
+    }
+
+    @Test
+    void shouldAcceptTheFooterOnTheLastScannedLine() throws Exception {
+        String output = "---\n1: 1 16 A\n" + "\n".repeat(999_996) + "2: 1 16 B\nTotal 2 32\n";
+        var in = new ByteArrayInputStream(output.getBytes(StandardCharsets.UTF_8));
+
+        HeapHistogram histogram = new HeapHistogramReader().parseHistogramStream(in, 123L, 1);
+
+        assertThat(histogram.totalInstances()).isEqualTo(2);
+        assertThat(histogram.totalBytes()).isEqualTo(32);
+    }
+
+    @Test
+    void shouldBoundTheFooterScan() {
+        String output = "---\n1: 1 16 A\n" + "\n".repeat(999_998) + "Total 1 16\n";
+        var in = new ByteArrayInputStream(output.getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> new HeapHistogramReader().parseHistogramStream(in, 123L, 1))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("truncated");
     }
 
     @Test
