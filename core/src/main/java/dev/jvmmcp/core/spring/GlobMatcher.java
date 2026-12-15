@@ -57,13 +57,12 @@ public final class GlobMatcher {
     /**
      * Unicode-aware case-insensitive code-point comparison that mirrors {@link
      * Pattern#CASE_INSENSITIVE} combined with {@link Pattern#UNICODE_CASE}: compare directly, then
-     * by folded lower case, then by folded upper case so accented and non-ASCII letters match (for
-     * example {@code é}/{@code É}, {@code ü}/{@code Ü}).
+     * fold each code point to upper case followed by lower case, as the regex engine does.
      */
     private static boolean sameIgnoreCase(int a, int b) {
         return a == b
-                || Character.toLowerCase(a) == Character.toLowerCase(b)
-                || Character.toUpperCase(a) == Character.toUpperCase(b);
+                || Character.toLowerCase(Character.toUpperCase(a))
+                        == Character.toLowerCase(Character.toUpperCase(b));
     }
 
     /** Rejects a glob that is too long to be a sensible filter. */
