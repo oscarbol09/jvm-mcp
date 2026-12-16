@@ -186,6 +186,10 @@ public class ActuatorToolHandler implements ToolHandler {
                                     .map(String::trim)
                                     .filter(s -> !s.isEmpty())
                                     .toList();
+                    if (metricList.isEmpty()) {
+                        throw new IllegalArgumentException(
+                                "Argument 'metrics' must contain at least one metric name");
+                    }
                     content.add(Map.of("type", "text", "text", client.getMetricsBatch(metricList)));
                 } else {
                     content.add(
