@@ -3,10 +3,12 @@ package dev.jvmmcp.server.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.jvmmcp.core.spring.ActuatorAuth;
 import dev.jvmmcp.core.spring.ActuatorClient;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -153,6 +156,37 @@ class ActuatorToolHandlerTest {
         List<Map<String, Object>> content = (List<Map<String, Object>>) result.get("content");
         assertThat(content.get(0).get("text")).isEqualTo("{\"names\":[\"jvm.memory.used\"]}");
         verify(mockClient).getMetrics();
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = "   ")
+    void testNullOrBlankMetricsReturnsCatalog(String metrics) throws Exception {
+        when(mockClient.getMetrics()).thenReturn("{\"names\":[]}");
+        ActuatorToolHandler handler =
+                new ActuatorToolHandler((url, auth) -> mockClient, key -> null, "http://localhost");
+
+        handler.execute("get_actuator_metrics", Collections.singletonMap("metrics", metrics));
+
+        verify(mockClient).getMetrics();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {",", " , ", ",, ,"})
+    void testCommaOnlyMetricsReturnsValidationError(String metrics) {
+        try (ToolRegistry registry = new ToolRegistry()) {
+            registry.register(
+                    new ActuatorToolHandler(
+                            (url, auth) -> mockClient, key -> null, "http://localhost"));
+
+            Map<String, Object> result =
+                    registry.execute("get_actuator_metrics", Map.of("metrics", metrics));
+
+            assertThat(result).containsEntry("isError", true);
+            assertThat(result.get("content").toString())
+                    .contains("Argument 'metrics' must contain at least one metric name");
+            verifyNoInteractions(mockClient);
+        }
     }
 
     @Test
