@@ -2,6 +2,7 @@ package dev.jvmmcp.core.pg;
 
 import java.net.InetAddress;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
@@ -91,10 +92,10 @@ public final class PostgresJdbcUrlValidator {
         String uriStr = jdbcUrl.substring(5); // strip "jdbc:"
         URI uri;
         try {
-            uri = URI.create(uriStr);
-        } catch (Exception e) {
-            throw new IllegalArgumentException(
-                    "Malformed PostgreSQL JDBC URL: " + e.getMessage(), e);
+            uri = new URI(uriStr);
+        } catch (URISyntaxException e) {
+            // getMessage() includes the entire URL, including any malformed credentials.
+            throw new IllegalArgumentException("Malformed PostgreSQL JDBC URL: " + e.getReason());
         }
 
         // pgjdbc does not treat '#' as a fragment delimiter, so anything after it is still read

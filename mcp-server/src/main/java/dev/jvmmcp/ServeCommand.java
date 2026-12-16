@@ -4,10 +4,12 @@ import dev.jvmmcp.core.attach.AttachResult;
 import dev.jvmmcp.core.attach.JvmAttachService;
 import dev.jvmmcp.core.pg.PostgresSchemaReader;
 import dev.jvmmcp.core.spring.ActuatorClient;
+import dev.jvmmcp.core.util.SensitiveDataRedactor;
 import dev.jvmmcp.server.protocol.McpDispatcher;
 import dev.jvmmcp.server.tool.ActuatorToolHandler;
 import dev.jvmmcp.server.tool.JvmDiagnosticToolHandler;
 import dev.jvmmcp.server.tool.PostgresToolHandler;
+import dev.jvmmcp.server.tool.PostgresUrls;
 import dev.jvmmcp.server.tool.SpringBeansToolHandler;
 import dev.jvmmcp.server.tool.ToolRegistry;
 import dev.jvmmcp.server.transport.McpTransport;
@@ -113,6 +115,18 @@ public class ServeCommand implements Callable<Integer> {
                 ActuatorClient.validateBaseUrl(actuatorUrl);
             } catch (IllegalArgumentException e) {
                 System.err.println("[jvm-mcp] Invalid --actuator URL: " + e.getMessage());
+                return 1;
+            }
+        }
+
+        if (pgUrl != null) {
+            try {
+                PostgresSchemaReader.validateJdbcUrl(
+                        PostgresUrls.withDefaultDatabase(pgUrl, System::getenv));
+            } catch (IllegalArgumentException e) {
+                System.err.println(
+                        "[jvm-mcp] Invalid --pg URL: "
+                                + SensitiveDataRedactor.redact(e.getMessage()));
                 return 1;
             }
         }
