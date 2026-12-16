@@ -621,6 +621,24 @@ class JvmAttachServiceTest {
                     .isEqualTo("org.example.Application");
         }
 
+        @ParameterizedTest
+        @CsvSource({
+            "java -Xmx512m -jar /opt/demo.jar, demo.jar",
+            "-Dfoo=bar -jar demo.jar, demo.jar",
+            "java -m my.mod/com.Main, my.mod/com.Main",
+            "-Dfoo=bar --module my.mod/com.Main, my.mod/com.Main",
+            "/opt/jdk/bin/java -p mods --module=my.mod/com.Main, my.mod/com.Main",
+            "java --module-path \"my modules\" -m my.mod/com.Main, my.mod/com.Main",
+            "java.exe -cp \"lib one;lib two\" com.example.App -jar other.jar, com.example.App",
+            "java -classpath app.jar -Dname=\"My App\" com.example.App, com.example.App",
+            "\"C:\\Program Files\\Java\\bin\\java.exe\" -jar \"C:\\My App\\demo.jar\", demo.jar",
+            "java -Xmx512m -cp libs, Unknown",
+            "java -jar, Unknown"
+        })
+        void shouldSkipLauncherAndJvmOptions(String displayName, String expected) {
+            assertThat(attachService.extractMainClass(displayName)).isEqualTo(expected);
+        }
+
         @Test
         @DisplayName("extractMainClass ignores JAR references in program arguments")
         void shouldIgnoreJarReferencesInProgramArguments() {
