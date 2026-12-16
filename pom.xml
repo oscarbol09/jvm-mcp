@@ -33,6 +33,8 @@
         <pitest-junit5.version>1.2.3</pitest-junit5.version>
         <mockito.version>5.25.0</mockito.version>
         <hikaricp.version>7.1.0</hikaricp.version>
+        <slf4j.version>2.0.20</slf4j.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <h2.version>2.5.252</h2.version>
         <testcontainers.version>1.21.4</testcontainers.version>
         <maven-shade-plugin.version>3.6.2</maven-shade-plugin.version>
@@ -96,11 +98,26 @@
                 <scope>test</scope>
             </dependency>
 
-            <!-- HikariCP Dependency -->
+            <!-- Runtime dependencies -->
             <dependency>
                 <groupId>com.zaxxer</groupId>
                 <artifactId>HikariCP</artifactId>
                 <version>${hikaricp.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-simple</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <version>${postgresql.version}</version>
             </dependency>
 
             <!-- H2 Database Dependency -->
@@ -108,6 +125,7 @@
                 <groupId>com.h2database</groupId>
                 <artifactId>h2</artifactId>
                 <version>${h2.version}</version>
+                <scope>test</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>
