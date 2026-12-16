@@ -809,10 +809,40 @@ class ServeCommandTest {
         }
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {
+                "",
+                "   ",
+                "jdbc:mysql://localhost/db",
+                "jdbc:postgresql://remote:5432/db",
+                "jdbc:postgresql://localhost/db?password=secret",
+                "jdbc:postgresql://localhost/db?token%3Dsecret",
+                "jdbc:postgresql://localhost/db?password=secret suffix",
+                "jdbc:postgresql://user:secret suffix@localhost/db"
+            })
+    void shouldRejectInvalidPgUrlBeforeAttachOrStartup(String url) {
+        ServeCommand command = new ServeCommand(mockAttachService, unreadableInput());
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        PrintStream originalErr = System.err;
+        try {
+            System.setErr(new PrintStream(err));
+            assertThat(new CommandLine(command).execute("--pg", url, "--attach", "123"))
+                    .isEqualTo(1);
+            assertThat(err.toString())
+                    .contains("Invalid --pg URL")
+                    .doesNotContain("secret", "suffix", "Starting server");
+            verifyNoInteractions(mockAttachService);
+        } finally {
+            System.setErr(originalErr);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"jdbc:postgresql://localhost:5432/mydb", "jdbc:postgresql://127.0.0.1:1"})
     @DisplayName("--pg configures default PostgreSQL URL in serve tool definitions")
-    void shouldExposeDefaultPgUrlInToolSchemasWhenConfigured() throws Exception {
-        String pgUrl = "jdbc:postgresql://localhost:5432/mydb";
+    void shouldExposeDefaultPgUrlInToolSchemasWhenConfigured(String pgUrl) throws Exception {
         String input = "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/list\"}\n";
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();

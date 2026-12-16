@@ -282,13 +282,14 @@ jvm-mcp serve [--attach <pid>] [--restrict-pid] [--actuator <url>] [--pg <url>]
 ```
 
 `serve --attach` accepts positive PIDs up to `Long.MAX_VALUE` and validates the
-attachment before starting. A supplied `--actuator` URL is validated at startup
-using the same HTTP(S) and localhost/literal-loopback checks as Actuator tools;
-validation does not require the endpoint to be reachable. Nonpositive PIDs or
-rejected URLs exit with code 1 before serving; malformed or overflowing PID arguments return
-Picocli usage exit code 2. JVM shutdown closes the tool registry, allowing
-active tool executions the existing bounded shutdown grace period. Normal exits
-unregister the shutdown hook.
+attachment before starting. At startup, `--actuator` uses the same HTTP(S) and
+localhost/literal-loopback checks as Actuator tools. A supplied `--pg` URL must
+be a nonblank PostgreSQL JDBC URL that passes the PostgreSQL tools' loopback
+and driver parameter checks. Neither service needs to be running for validation.
+Nonpositive PIDs or rejected URLs exit with code 1 before serving. Malformed or
+overflowing PID arguments return Picocli usage exit code 2. JVM shutdown closes
+the tool registry, allowing active tool executions the existing bounded shutdown
+grace period. Normal exits unregister the shutdown hook.
 
 The memory pressure summary reports heap and Metaspace/Class Space utilization
 separately. The pressure level follows the most saturated bounded pool, so a
