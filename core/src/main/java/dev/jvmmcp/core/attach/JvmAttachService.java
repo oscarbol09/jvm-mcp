@@ -356,44 +356,11 @@ public class JvmAttachService {
     }
 
     String extractMainClass(String displayName) {
-        if (displayName == null || displayName.isBlank()) {
+        FrameworkDetector.LaunchTarget target = FrameworkDetector.launchTarget(displayName);
+        if (target.value().isBlank()) {
             return "Unknown";
         }
-
-        String command = displayName.trim();
-
-        // Handle "-jar " prefix explicitly
-        if (command.toLowerCase(Locale.ROOT).startsWith("-jar ")) {
-            command = command.substring(5).trim();
-        }
-
-        // Java 9+ modular launches name "module/Main" after -m, --module or --module=
-        if (command.startsWith("-m ")) {
-            command = command.substring(3).trim();
-        } else if (command.startsWith("--module ")) {
-            command = command.substring(9).trim();
-        } else if (command.startsWith("--module=")) {
-            command = command.substring(9).trim();
-        }
-
-        String launchTarget = firstToken(command);
-        if (launchTarget.toLowerCase(Locale.ROOT).endsWith(".jar")) {
-            return stripJarPath(launchTarget);
-        }
-
-        return launchTarget;
-    }
-
-    private String firstToken(String command) {
-        if (command.startsWith("\"")) {
-            int closingQuote = command.indexOf('"', 1);
-            if (closingQuote > 0) {
-                return command.substring(1, closingQuote);
-            }
-        }
-
-        int spaceIndex = command.indexOf(' ');
-        return spaceIndex == -1 ? command : command.substring(0, spaceIndex);
+        return target.jar() ? stripJarPath(target.value()) : target.value();
     }
 
     private Path resolveWorkingDirectory(long pid) {

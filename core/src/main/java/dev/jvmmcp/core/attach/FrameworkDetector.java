@@ -4,8 +4,6 @@ import dev.jvmmcp.core.model.Framework;
 import java.lang.System.Logger;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
@@ -17,7 +15,8 @@ import java.util.regex.Pattern;
 public final class FrameworkDetector {
 
     private static final Logger LOGGER = System.getLogger(FrameworkDetector.class.getName());
-    private static final Pattern COMMAND_TOKEN = Pattern.compile("\"([^\"]*)\"|(\\S+)");
+    // A quoted segment can also occur inside an option, e.g. -Dname="My App".
+    private static final Pattern COMMAND_TOKEN = Pattern.compile("(?:[^\\s\"]++|\"[^\"]*\")++");
 
     private FrameworkDetector() {}
 
@@ -27,9 +26,10 @@ public final class FrameworkDetector {
 
     public static Framework detect(
             String displayName, String mainClass, Path targetWorkingDirectory) {
+        LaunchTarget target = launchTarget(displayName);
         String className = mainClass == null ? "" : mainClass.trim();
         if (className.isEmpty()) {
-            className = firstCommandToken(displayName);
+            className = target.value();
         }
 
         String normalizedClassName = className.toLowerCase(Locale.ROOT);
@@ -50,8 +50,8 @@ public final class FrameworkDetector {
         }
 
         // Try manifest detection if it's a jar execution
-        String jarPath = extractJarPath(displayName);
-        if (jarPath != null) {
+        if (target.jar()) {
+            String jarPath = target.value();
             try {
                 Path p = Path.of(jarPath);
                 if (!p.isAbsolute()) {
@@ -99,41 +99,36 @@ public final class FrameworkDetector {
         return Framework.UNKNOWN;
     }
 
-    private static String extractJarPath(String displayName) {
-        if (displayName == null || displayName.isBlank()) {
-            return null;
-        }
-        String command = displayName.trim();
-        List<String> tokens = new ArrayList<>();
-        Matcher matcher = COMMAND_TOKEN.matcher(command);
-        while (matcher.find()) {
-            tokens.add(matcher.group(1) != null ? matcher.group(1) : matcher.group(2));
-        }
+    record LaunchTarget(String value, boolean jar) {}
 
-        int optionIndex = 0;
-        if (!tokens.isEmpty() && isJavaLauncher(tokens.get(0))) {
-            optionIndex = 1;
+    static LaunchTarget launchTarget(String displayName) {
+        Matcher tokens = COMMAND_TOKEN.matcher(displayName == null ? "" : displayName);
+        String token = nextToken(tokens);
+        if (isJavaLauncher(token)) {
+            token = nextToken(tokens);
         }
-        while (optionIndex < tokens.size()) {
-            String token = tokens.get(optionIndex);
-            if (token.equals("-jar")) {
-                return optionIndex + 1 < tokens.size() ? tokens.get(optionIndex + 1) : null;
+        while (token.startsWith("-")) {
+            if (token.equalsIgnoreCase("-jar")) {
+                return new LaunchTarget(nextToken(tokens), true);
             }
-            if (token.equals("-m") || token.equals("--module") || token.startsWith("--module=")) {
-                break;
+            if (token.equals("-m") || token.equals("--module")) {
+                return new LaunchTarget(nextToken(tokens), false);
             }
-            if (!token.startsWith("-")) {
-                break;
+            if (token.startsWith("--module=")) {
+                return new LaunchTarget(token.substring("--module=".length()), false);
             }
             if (takesJvmOptionValue(token)) {
-                optionIndex++;
+                tokens.find();
             }
-            optionIndex++;
+            token = nextToken(tokens);
         }
 
         // Preserve support for process metadata that contains only a jar path.
-        String jarPath = firstCommandToken(command);
-        return jarPath.toLowerCase(Locale.ROOT).endsWith(".jar") ? jarPath : null;
+        return new LaunchTarget(token, token.toLowerCase(Locale.ROOT).endsWith(".jar"));
+    }
+
+    private static String nextToken(Matcher tokens) {
+        return tokens.find() ? tokens.group().replace("\"", "") : "";
     }
 
     private static boolean isJavaLauncher(String token) {
@@ -155,18 +150,5 @@ public final class FrameworkDetector {
                 || token.equals("--add-opens")
                 || token.equals("--add-reads")
                 || token.equals("--patch-module");
-    }
-
-    private static String firstCommandToken(String displayName) {
-        if (displayName == null || displayName.isBlank()) {
-            return "";
-        }
-        String command = displayName.trim();
-        if (command.startsWith("\"")) {
-            int endQuote = command.indexOf('"', 1);
-            return endQuote > 0 ? command.substring(1, endQuote) : command;
-        }
-        int space = command.indexOf(' ');
-        return space > 0 ? command.substring(0, space) : command;
     }
 }
