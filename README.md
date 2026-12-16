@@ -353,9 +353,11 @@ The server exposes 15 diagnostic tools to AI assistants:
 Every tool publishes a human-readable `title` and an object `inputSchema` with
 `additionalProperties: false`. Integral parameters use `integer` with the runtime
 bounds and defaults; PID and blocked-duration values are capped at `Long.MAX_VALUE`.
-A configured default PID is included in the schema. These schemas guide clients;
-runtime parsing retains numeric-string support and limit clamping, and does not
-reject unknown keys solely because of `additionalProperties: false`.
+A configured default PID is included in the schema. At runtime, `ToolRegistry`
+enforces `additionalProperties: false` before calling the tool. Unknown argument
+names produce an `isError: true` result that lists the allowed names or states
+that the tool accepts no arguments. Declared parameters still support numeric
+strings and limit clamping where applicable.
 
 Tool annotations use `readOnlyHint: true` for `list_jvms`, PostgreSQL inspection,
 and Actuator GET requests. PID-based JVM diagnostics and Spring bean inspection
