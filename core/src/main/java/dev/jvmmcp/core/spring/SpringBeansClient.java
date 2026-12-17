@@ -63,6 +63,24 @@ public class SpringBeansClient {
         return inspectBeans(pid, vm, mbsc, filterGlob, null);
     }
 
+    private Optional<SpringBeansReport> discoverBeans(
+            long pid, VirtualMachine vm, String beanName, List<String> diagnostics) {
+        try {
+            Optional<ActuatorProbe.ProbeResult> result = actuatorProbe.probe(vm);
+            if (result.isPresent()) {
+                ActuatorProbe.ProbeResult hit = result.get();
+                return Optional.of(
+                        beansParser.parse(
+                                pid, "ACTUATOR_HTTP (" + hit.url() + ")", hit.rawJson(), beanName));
+            }
+            diagnostics.add("Actuator HTTP discovery returned no reachable beans endpoint");
+        } catch (Exception e) {
+            diagnostics.add(
+                    "Actuator HTTP discovery failed (" + e.getClass().getSimpleName() + ")");
+        }
+        return Optional.empty();
+    }
+
     private SpringBeansReport inspectBeans(
             long pid,
             VirtualMachine vm,
@@ -72,24 +90,10 @@ public class SpringBeansClient {
         List<String> diagnostics = new ArrayList<>();
         // Strategy 1: Attempt Actuator HTTP discovery
         if (vm != null) {
-            Optional<ActuatorProbe.ProbeResult> probeResult;
-            try {
-                probeResult = actuatorProbe.probe(vm);
-            } catch (Exception e) {
-                diagnostics.add(
-                        "Actuator HTTP discovery failed (" + e.getClass().getSimpleName() + ")");
-                probeResult = Optional.empty();
+            Optional<SpringBeansReport> report = discoverBeans(pid, vm, beanName, diagnostics);
+            if (report.isPresent()) {
+                return applyFilter(report.get(), filterGlob);
             }
-            if (probeResult.isPresent()) {
-                SpringBeansReport report =
-                        beansParser.parse(
-                                pid,
-                                "ACTUATOR_HTTP (" + probeResult.get().url() + ")",
-                                probeResult.get().rawJson(),
-                                beanName);
-                return applyFilter(report, filterGlob);
-            }
-            diagnostics.add("Actuator HTTP discovery returned no reachable beans endpoint");
         } else {
             diagnostics.add(
                     "Actuator HTTP discovery was not attempted because no VM was available");
@@ -130,24 +134,10 @@ public class SpringBeansClient {
 
         List<String> diagnostics = new ArrayList<>();
         if (vm != null) {
-            Optional<ActuatorProbe.ProbeResult> probeResult;
-            try {
-                probeResult = actuatorProbe.probe(vm);
-            } catch (Exception e) {
-                diagnostics.add(
-                        "Actuator HTTP discovery failed (" + e.getClass().getSimpleName() + ")");
-                probeResult = Optional.empty();
+            Optional<SpringBeansReport> report = discoverBeans(pid, vm, beanName, diagnostics);
+            if (report.isPresent()) {
+                return applyFilter(report.get(), filterGlob);
             }
-            if (probeResult.isPresent()) {
-                SpringBeansReport report =
-                        beansParser.parse(
-                                pid,
-                                "ACTUATOR_HTTP (" + probeResult.get().url() + ")",
-                                probeResult.get().rawJson(),
-                                beanName);
-                return applyFilter(report, filterGlob);
-            }
-            diagnostics.add("Actuator HTTP discovery returned no reachable beans endpoint");
         } else {
             diagnostics.add(
                     "Actuator HTTP discovery was not attempted because no VM was available");
