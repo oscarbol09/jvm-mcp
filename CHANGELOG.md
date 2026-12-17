@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Maven, Spotless, and PostgreSQL JDBC driver updates** (#395): Bumped `org.postgresql:postgresql` to `42.7.15`, `spotless-maven-plugin` to `3.12.0`, and Apache Maven Wrapper distribution to `3.10.2`.
 
 ### Fixed
+- **Tool execution diagnostics** (#518): `ToolRegistry` now logs tool failures without exception messages, reports the exception type for missing or blank messages, and suggests a full JDK with `jdk.attach` for Attach API linkage errors.
 - **Deep redaction of colon assignments, lowercase Bearer tokens, records, and `Optional`s** (#414, #494): Extended `SensitiveDataRedactor` to redact `key: value` assignments, standalone lowercase Bearer tokens (`>= 16` chars), and JSON `"authorization"` values without schemes, and extended `redactDeep` to copy `Optional`, generic `Iterable`, and Java `record` components (including sensitive `Optional` and `Set` components).
 - **Explicit `--threshold-ms 0` handling and mutual exclusion in `ThreadsCommand`** (#516, #544): Changed `ThreadsCommand.threshold` to nullable `Long` so `--threshold-ms 0` lists blocked threads instead of printing the summary, rejected `--threshold-ms` combined with `--deadlocks` or `--top-cpu`, and updated `README.md`.
 - **Consistent Unicode case folding in `GlobMatcher.sameIgnoreCase`** (#543): Folded code points via `Character.toLowerCase(Character.toUpperCase(...))` in `GlobMatcher.sameIgnoreCase` to match `Pattern.UNICODE_CASE`, backed by Greek theta parity cases in `GlobMatcherTest`.
