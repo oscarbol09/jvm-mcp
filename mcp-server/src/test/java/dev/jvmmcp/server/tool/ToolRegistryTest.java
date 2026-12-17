@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,8 +14,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolRegistryTest {
 
@@ -216,6 +223,80 @@ class ToolRegistryTest {
                 .contains("Error executing tool: Simulated explosion");
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "com/sun/tools/attach/VirtualMachine",
+                "com.sun.tools.attach.VirtualMachine"
+            })
+    void missingAttachApiSuggestsFullJdk(String className) {
+        ExecutionResult result =
+                executeWithLogs(
+                        (name, args) -> {
+                            throw new NoClassDefFoundError(className);
+                        });
+        assertThat(result.text())
+                .contains("JVM Attach API unavailable", className, "full JDK", "jdk.attach");
+        assertThat(result.warning()).contains("NoClassDefFoundError", "jdk.attach");
+    }
+
+    @Test
+    void missingAttachMethodDoesNotImplyMissingModule() {
+        ExecutionResult result =
+                executeWithLogs(
+                        (name, args) -> {
+                            throw new NoSuchMethodError(
+                                    "com.sun.tools.attach.VirtualMachine.example()");
+                        });
+        assertThat(result.text())
+                .contains("VirtualMachine.example()", "jdk.attach")
+                .doesNotContain("module missing");
+    }
+
+    @Test
+    void unrelatedLinkageErrorKeepsOriginalMessage() {
+        ExecutionResult result =
+                executeWithLogs(
+                        (name, args) -> {
+                            throw new NoClassDefFoundError("com/example/MissingClass");
+                        });
+        assertThat(result.text()).isEqualTo("Error executing tool: com/example/MissingClass");
+        assertThat(result.warning()).contains("NoClassDefFoundError").doesNotContain("jdk.attach");
+    }
+
+    @Test
+    void nullAndBlankMessagesFallBackToExceptionType() {
+        ExecutionResult missing =
+                executeWithLogs(
+                        (name, args) -> {
+                            throw new NullPointerException();
+                        });
+        assertThat(missing.text()).isEqualTo("Error executing tool: NullPointerException");
+        assertThat(missing.warning()).contains("NullPointerException");
+
+        ExecutionResult blank =
+                executeWithLogs(
+                        (name, args) -> {
+                            throw new IllegalStateException("   ");
+                        });
+        assertThat(blank.text()).isEqualTo("Error executing tool: IllegalStateException");
+        assertThat(blank.warning()).contains("IllegalStateException");
+    }
+
+    @Test
+    void invalidArgumentsAreLoggedAtDebug() {
+        ExecutionResult result =
+                executeWithLogs(
+                        (name, args) -> {
+                            throw new IllegalArgumentException("Missing required argument: pid");
+                        });
+        assertThat(result.text()).isEqualTo("Error executing tool: Missing required argument: pid");
+        assertThat(result.log().getLevel()).isEqualTo(Level.FINE);
+        assertThat(result.log().getMessage())
+                .contains("IllegalArgumentException")
+                .doesNotContain("Missing required argument: pid");
+    }
+
     @Test
     @DisplayName("execute automatically scrubs sensitive tokens and credentials from tool output")
     void testExecuteRedactsSensitiveDataInContent() {
@@ -252,23 +333,45 @@ class ToolRegistryTest {
     @Test
     @DisplayName("execute scrubs sensitive credentials from error messages")
     void testExecuteRedactsSensitiveDataInError() {
-        ToolRegistry registry = new ToolRegistry();
-        ToolHandler handler =
-                new StubToolHandler(
-                        List.of("failing_secret"),
-                        List.of(Map.of("name", "failing_secret")),
+        ExecutionResult result =
+                executeWithLogs(
                         (name, args) -> {
                             throw new IllegalStateException(
                                     "Authentication failed for token=secretApiToken456");
                         });
-        registry.register(handler);
+        assertThat(result.text()).contains("token=***").doesNotContain("secretApiToken456");
+        assertThat(result.warning())
+                .contains("IllegalStateException")
+                .doesNotContain("token=", "secretApiToken456");
+    }
 
-        Map<String, Object> result = registry.execute("failing_secret", Map.of());
-        assertThat(result.get("isError")).isEqualTo(true);
-        List<?> content = (List<?>) result.get("content");
-        Map<?, ?> item = (Map<?, ?>) content.get(0);
-        String text = item.get("text").toString();
-        assertThat(text).contains("token=***").doesNotContain("secretApiToken456");
+    @Test
+    void registeredCustomToolNameIsLoggedWithoutExceptionMessage() {
+        String credential = "demoCredential518";
+        ExecutionResult result =
+                executeWithLogs(
+                        "custom_diagnostic_tool",
+                        (name, args) -> {
+                            throw new IllegalStateException(
+                                    "Rejected [" + credential + "]\nsecond line");
+                        });
+        assertThat(result.warning())
+                .isEqualTo(
+                        "Tool execution failed for custom_diagnostic_tool (IllegalStateException)");
+    }
+
+    @Test
+    void attachLogsUseOnlyFixedGuidance() {
+        ExecutionResult result =
+                executeWithLogs(
+                        (name, args) -> {
+                            throw new NoClassDefFoundError(
+                                    "com/sun/tools/attach/VirtualMachine [demoCredential518] token=testToken518");
+                        });
+        assertThat(result.warning())
+                .contains("list_jvms", "NoClassDefFoundError", "jdk.attach")
+                .doesNotContain("demoCredential518", "VirtualMachine", "testToken518");
+        assertThat(result.text()).contains("token=***", "full JDK").doesNotContain("testToken518");
     }
 
     @Test
@@ -797,6 +900,56 @@ class ToolRegistryTest {
         } finally {
             release.countDown();
             registry.close();
+        }
+    }
+
+    private record ExecutionResult(String text, LogRecord log) {
+        String warning() {
+            assertThat(log.getLevel()).isEqualTo(Level.WARNING);
+            return log.getMessage();
+        }
+    }
+
+    private static ExecutionResult executeWithLogs(ToolExecutor executor) {
+        return executeWithLogs("list_jvms", executor);
+    }
+
+    private static ExecutionResult executeWithLogs(String toolName, ToolExecutor executor) {
+        Logger julLogger = Logger.getLogger(ToolRegistry.class.getName());
+        Level previousLevel = julLogger.getLevel();
+        boolean previousUseParentHandlers = julLogger.getUseParentHandlers();
+        List<LogRecord> records = new ArrayList<>();
+        Handler handler =
+                new Handler() {
+                    @Override
+                    public void publish(LogRecord record) {
+                        records.add(record);
+                    }
+
+                    @Override
+                    public void flush() {}
+
+                    @Override
+                    public void close() {}
+                };
+        julLogger.setUseParentHandlers(false);
+        julLogger.setLevel(Level.ALL);
+        julLogger.addHandler(handler);
+        try (ToolRegistry registry = new ToolRegistry()) {
+            registry.register(new StubToolHandler(List.of(toolName), List.of(), executor));
+            Map<String, Object> result = registry.execute(toolName, Map.of());
+            assertThat(result).containsEntry("isError", true);
+            List<?> content = (List<?>) result.get("content");
+            Map<?, ?> item = (Map<?, ?>) content.get(0);
+            assertThat(records).hasSize(1);
+            LogRecord log = records.get(0);
+            assertThat(log.getThrown()).isNull();
+            assertThat(log.getParameters()).isNullOrEmpty();
+            return new ExecutionResult((String) item.get("text"), log);
+        } finally {
+            julLogger.removeHandler(handler);
+            julLogger.setLevel(previousLevel);
+            julLogger.setUseParentHandlers(previousUseParentHandlers);
         }
     }
 

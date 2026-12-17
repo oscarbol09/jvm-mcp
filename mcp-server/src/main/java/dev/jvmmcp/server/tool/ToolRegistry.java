@@ -15,6 +15,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ToolRegistry implements AutoCloseable {
 
     private static final Logger LOGGER = System.getLogger(ToolRegistry.class.getName());
+    private static final String ATTACH_GUIDANCE =
+            "Run jvm-mcp on a full JDK with the jdk.attach module available.";
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(15);
     private static final int DEFAULT_MAX_CONCURRENT_EXECUTIONS = 8;
     private static final Duration DEFAULT_ABANDONED_PERMIT_GRACE = Duration.ofSeconds(15);
@@ -209,35 +211,44 @@ public class ToolRegistry implements AutoCloseable {
                     true);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
-            String sanitizedMsg =
-                    SensitiveDataRedactor.redact(
-                            cause.getMessage() != null ? cause.getMessage() : "Execution error");
-            return Map.of(
-                    "content",
-                    List.of(
-                            Map.of(
-                                    "type",
-                                    "text",
-                                    "text",
-                                    "Error executing tool: " + sanitizedMsg)),
-                    "isError",
-                    true);
+            return executionFailureResult(toolName, cause);
         } catch (Exception e) {
             cancelWorker(future, workerState, releasePermit, permitReleased, workerDone, toolName);
-            String sanitizedMsg =
-                    SensitiveDataRedactor.redact(
-                            e.getMessage() != null ? e.getMessage() : "Execution error");
-            return Map.of(
-                    "content",
-                    List.of(
-                            Map.of(
-                                    "type",
-                                    "text",
-                                    "text",
-                                    "Error executing tool: " + sanitizedMsg)),
-                    "isError",
-                    true);
+            return executionFailureResult(toolName, e);
         }
+    }
+
+    private Map<String, Object> executionFailureResult(String toolName, Throwable cause) {
+        String message = cause.getMessage();
+        boolean attachFailure =
+                cause instanceof LinkageError
+                        && message != null
+                        && (message.contains("com/sun/tools/attach/")
+                                || message.contains("com.sun.tools.attach."));
+        String type = cause.getClass().getSimpleName();
+        Logger.Level level =
+                cause instanceof IllegalArgumentException
+                        ? Logger.Level.DEBUG
+                        : Logger.Level.WARNING;
+        // Even redacted exception text can contain unlabelled credentials.
+        LOGGER.log(
+                level,
+                "Tool execution failed for "
+                        + toolName
+                        + " ("
+                        + (type.isBlank() ? "Throwable" : type)
+                        + ")"
+                        + (attachFailure ? ": " + ATTACH_GUIDANCE : ""));
+
+        String detail = message;
+        if (message == null || message.isBlank()) {
+            detail = type.isBlank() ? cause.getClass().getName() : type;
+        }
+        String sanitized = SensitiveDataRedactor.redact(detail);
+        if (attachFailure) {
+            sanitized = "JVM Attach API unavailable: " + sanitized + ". " + ATTACH_GUIDANCE;
+        }
+        return errorResult("Error executing tool: " + sanitized);
     }
 
     private void cancelWorker(
