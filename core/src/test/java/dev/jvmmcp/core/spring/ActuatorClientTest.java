@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsExchange;
 import com.sun.net.httpserver.HttpsParameters;
 import com.sun.net.httpserver.HttpsServer;
+import dev.jvmmcp.core.util.SimpleJson;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -265,6 +266,43 @@ class ActuatorClientTest {
     void testGetHealth() {
         String res = client.getHealth();
         assertThat(res).isEqualTo("{\"status\":\"UP\"}");
+    }
+
+    @Test
+    void batchDeduplicatesTrimmedNamesAndKeepsHttpDiagnostics() {
+        AtomicInteger requests = new AtomicInteger();
+        for (int status : List.of(401, 403, 500)) {
+            server.createContext(
+                    "/actuator/metrics/status." + status,
+                    exchange -> {
+                        requests.incrementAndGet();
+                        exchange.sendResponseHeaders(status, -1);
+                        exchange.close();
+                    });
+        }
+        String result =
+                client.getMetricsBatch(
+                        List.of(
+                                "status.403",
+                                " status.401 ",
+                                "status.403 ",
+                                "status.500",
+                                "status.401"));
+        assertThat(requests.get()).isEqualTo(3);
+        var batch = SimpleJson.parseObject(result);
+        assertThat(batch.keySet()).containsExactly("status.403", "status.401", "status.500");
+        for (int status : List.of(401, 403, 500)) {
+            assertThat(batch.get("status." + status))
+                    .isEqualTo(java.util.Map.of("error", "HTTP " + status));
+        }
+    }
+
+    @Test
+    void batchBudgetIncludesKeysAndUtf8Encoding() {
+        String first = "é".repeat(30);
+        String second = "b".repeat(30);
+        assertThat(client.getMetricsBatch(List.of(first, second), Duration.ofSeconds(5), 100))
+                .isEqualTo("{\"error\":\"Metric batch too large\"}");
     }
 
     @Test
