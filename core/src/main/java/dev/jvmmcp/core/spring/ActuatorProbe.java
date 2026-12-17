@@ -1,6 +1,7 @@
 package dev.jvmmcp.core.spring;
 
 import com.sun.tools.attach.VirtualMachine;
+import dev.jvmmcp.core.util.SimpleJson;
 import java.lang.System.Logger;
 import java.net.ConnectException;
 import java.net.URI;
@@ -183,7 +184,7 @@ public class ActuatorProbe {
 
                     if (response.statusCode() == 200
                             && response.body() != null
-                            && response.body().contains("beans")) {
+                            && isBeansPayload(response.body())) {
                         return Optional.of(new ProbeHit(scheme, path, response.body()));
                     }
                 } catch (ConnectException e) {
@@ -202,6 +203,21 @@ public class ActuatorProbe {
         }
 
         return Optional.empty();
+    }
+
+    private static boolean isBeansPayload(String body) {
+        if (!body.stripLeading().startsWith("{")) {
+            return false;
+        }
+        Map<String, Object> root = SimpleJson.parseObject(body);
+        if (root.get("contexts") instanceof Map<?, ?> contexts) {
+            return contexts.values().stream()
+                    .anyMatch(
+                            context ->
+                                    context instanceof Map<?, ?> data
+                                            && data.get("beans") instanceof Map<?, ?>);
+        }
+        return root.get("beans") instanceof Map<?, ?>;
     }
 
     /**

@@ -52,7 +52,8 @@ class ActuatorProbeTest {
 
     private static final String BEANS_PAYLOAD =
             "{\"contexts\":{\"application\":{\"beans\":{\"userService\":{}}}}}";
-    private static final String NON_BEANS_PAYLOAD = "<html><body>Welcome</body></html>";
+    private static final String NON_BEANS_PAYLOAD =
+            "<html><body>Sign in to view beans</body></html>";
 
     private HttpServer server;
     private HttpsServer httpsServer;

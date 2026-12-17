@@ -109,6 +109,32 @@ class SpringBeansClientTest {
     }
 
     @Test
+    void malformedDiscoveredBeansFallBackToBothJmxPaths() throws Exception {
+        when(actuatorProbe.probe(virtualMachine))
+                .thenReturn(
+                        Optional.of(
+                                new ActuatorProbe.ProbeResult(
+                                        "http://localhost:8080/actuator/beans",
+                                        "<html>Sign in to view beans</html>")));
+        JmxConnectionManager manager = org.mockito.Mockito.mock(JmxConnectionManager.class);
+        when(manager.getMBeanServerConnection()).thenReturn(mbsc);
+        ObjectName endpointName =
+                new ObjectName("org.springframework.boot:type=Endpoint,name=Beans");
+        when(mbsc.isRegistered(endpointName)).thenReturn(true);
+        when(mbsc.invoke(eq(endpointName), eq("beans"), any(), any()))
+                .thenReturn(SAMPLE_ACTUATOR_JSON);
+
+        assertThat(client.inspectBeans(456L, virtualMachine, mbsc, null).discoverySource())
+                .contains("JMX_MBEAN");
+        assertThat(
+                        client.inspectBeansWithJmxProvider(
+                                        456L, virtualMachine, () -> manager, null)
+                                .discoverySource())
+                .contains("JMX_MBEAN");
+        verify(manager).close();
+    }
+
+    @Test
     @DisplayName("lazy JMX provider is used and closed after Actuator HTTP misses")
     void shouldUseAndCloseJmxConnectionAfterActuatorHttpMisses() throws Exception {
         when(actuatorProbe.probe(virtualMachine)).thenReturn(Optional.empty());
