@@ -19,7 +19,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.stream.Collectors;
 
 /**
  * Lightweight HTTP client for reading Spring Boot Actuator endpoints (health, metrics, startup,
@@ -424,6 +423,10 @@ public class ActuatorClient {
     }
 
     String getMetricsBatch(List<String> metricNames, Duration timeout) {
+        return getMetricsBatch(metricNames, timeout, MAX_PAYLOAD_SIZE);
+    }
+
+    String getMetricsBatch(List<String> metricNames, Duration timeout, long maxBatchBytes) {
         if (metricNames == null || metricNames.isEmpty()) {
             return getMetrics();
         }
@@ -444,10 +447,17 @@ public class ActuatorClient {
 
         List<EncodedMetricName> encodedNames =
                 metricNames.stream()
+                        .map(name -> name == null ? null : name.trim())
+                        .distinct()
                         .map(name -> new EncodedMetricName(name, encodeMetricName(name)))
                         .toList();
 
-        List<MetricBatchTask> tasks = encodedNames.stream().map(this::startMetricRequest).toList();
+        // Bound concurrent decompression as well as the final JSON envelope.
+        long perMetricBytes = maxBatchBytes / encodedNames.size();
+        List<MetricBatchTask> tasks =
+                encodedNames.stream()
+                        .map(metric -> startMetricRequest(metric, perMetricBytes))
+                        .toList();
 
         CompletableFuture<?>[] resultFutures =
                 tasks.stream().map(MetricBatchTask::resultFuture).toArray(CompletableFuture[]::new);
@@ -471,20 +481,28 @@ public class ActuatorClient {
 
         cancelPendingTasks(tasks);
 
-        return tasks.stream()
-                .map(ActuatorClient::collectMetricResult)
-                .filter(Objects::nonNull)
-                .collect(Collectors.joining(", ", "{", "}"));
+        StringBuilder batch = new StringBuilder("{");
+        long bytes = 2; // opening and closing braces
+        for (MetricBatchTask task : tasks) {
+            String result = collectMetricResult(task);
+            String separator = batch.length() == 1 ? "" : ", ";
+            bytes += separator.length() + result.getBytes(StandardCharsets.UTF_8).length;
+            if (bytes > maxBatchBytes) {
+                return "{\"error\":\"Metric batch too large\"}";
+            }
+            batch.append(separator).append(result);
+        }
+        return batch.append('}').toString();
     }
 
-    private MetricBatchTask startMetricRequest(EncodedMetricName metric) {
+    private MetricBatchTask startMetricRequest(EncodedMetricName metric, long perMetricBytes) {
         String name = metric.name();
         String targetUrl = baseUrl + metricsPath() + "/" + metric.encodedName();
         HttpRequest request = newRequest(targetUrl).GET().build();
 
         CompletableFuture<HttpResponse<String>> httpFuture =
                 httpClient.sendAsync(
-                        request, HttpPayloadHandlers.limitingStringHandler(MAX_PAYLOAD_SIZE));
+                        request, HttpPayloadHandlers.limitingStringHandler(perMetricBytes));
 
         CompletableFuture<String> resultFuture =
                 httpFuture
@@ -503,7 +521,7 @@ public class ActuatorClient {
         if (response.statusCode() == 404) {
             return jsonKey + ": null";
         }
-        throw new RuntimeException("HTTP " + response.statusCode());
+        return jsonKey + ": {\"error\": \"HTTP " + response.statusCode() + "\"}";
     }
 
     private static String mapMetricException(String name, Throwable ex) {
