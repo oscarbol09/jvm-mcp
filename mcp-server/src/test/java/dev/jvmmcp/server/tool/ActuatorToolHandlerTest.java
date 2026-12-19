@@ -140,6 +140,20 @@ class ActuatorToolHandlerTest {
     }
 
     @Test
+    @DisplayName(
+            "execute closes the per-request ActuatorClient so its HttpClient is not leaked (#497)")
+    void testExecuteClosesClient() throws Exception {
+        when(mockClient.getHealth()).thenReturn("{\"status\":\"UP\"}");
+
+        ActuatorToolHandler handler = new ActuatorToolHandler((url, auth) -> mockClient);
+        handler.execute("get_actuator_health", Map.of("url", "http://localhost:8080"));
+
+        // In long-lived serve mode a client is built per call; it must be closed each time so the
+        // JDK HttpClient's SelectorManager thread and sockets are released.
+        verify(mockClient).close();
+    }
+
+    @Test
     @DisplayName("get_actuator_metrics without parameter calls client.getMetrics()")
     void testGetActuatorMetricsAll() throws Exception {
         when(mockClient.getMetrics()).thenReturn("{\"names\":[\"jvm.memory.used\"]}");

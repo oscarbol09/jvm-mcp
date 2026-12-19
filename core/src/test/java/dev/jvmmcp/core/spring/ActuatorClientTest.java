@@ -891,4 +891,20 @@ class ActuatorClientTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageNotContaining("secret");
     }
+
+    @Test
+    void closeLeavesInjectedHttpClientOpen() {
+        // #497: ActuatorClient closes only an HttpClient it created; an injected client is the
+        // caller's to manage and must stay open after close().
+        HttpClient injected = HttpClient.newHttpClient();
+        try {
+            try (ActuatorClient client =
+                    new ActuatorClient("http://localhost:1", ActuatorAuth.NONE, injected)) {
+                // exercise close() via try-with-resources
+            }
+            assertThat(injected.isTerminated()).isFalse();
+        } finally {
+            injected.close();
+        }
+    }
 }

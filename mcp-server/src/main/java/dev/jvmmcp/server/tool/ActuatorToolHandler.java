@@ -172,32 +172,38 @@ public class ActuatorToolHandler implements ToolHandler {
                     "SSRF Protection: Configured Actuator credentials can only be used with the configured --actuator origin");
         }
 
-        ActuatorClient client = clientFactory.create(url, auth);
         List<Map<String, Object>> content = new ArrayList<>();
 
-        if ("get_actuator_health".equals(toolName)) {
-            content.add(Map.of("type", "text", "text", client.getHealth()));
-        } else if ("get_actuator_metrics".equals(toolName)) {
-            String metricsParam = ToolArgs.getStringArg(args, "metrics", false);
-            if (metricsParam != null && !metricsParam.isBlank()) {
-                if (metricsParam.contains(",")) {
-                    List<String> metricList =
-                            Arrays.stream(metricsParam.split(","))
-                                    .map(String::trim)
-                                    .filter(s -> !s.isEmpty())
-                                    .toList();
-                    content.add(Map.of("type", "text", "text", client.getMetricsBatch(metricList)));
+        try (ActuatorClient client = clientFactory.create(url, auth)) {
+            if ("get_actuator_health".equals(toolName)) {
+                content.add(Map.of("type", "text", "text", client.getHealth()));
+            } else if ("get_actuator_metrics".equals(toolName)) {
+                String metricsParam = ToolArgs.getStringArg(args, "metrics", false);
+                if (metricsParam != null && !metricsParam.isBlank()) {
+                    if (metricsParam.contains(",")) {
+                        List<String> metricList =
+                                Arrays.stream(metricsParam.split(","))
+                                        .map(String::trim)
+                                        .filter(s -> !s.isEmpty())
+                                        .toList();
+                        content.add(
+                                Map.of("type", "text", "text", client.getMetricsBatch(metricList)));
+                    } else {
+                        content.add(
+                                Map.of(
+                                        "type",
+                                        "text",
+                                        "text",
+                                        client.getMetric(metricsParam.trim())));
+                    }
                 } else {
-                    content.add(
-                            Map.of("type", "text", "text", client.getMetric(metricsParam.trim())));
+                    content.add(Map.of("type", "text", "text", client.getMetrics()));
                 }
+            } else if ("get_actuator_startup".equals(toolName)) {
+                content.add(Map.of("type", "text", "text", client.getStartup()));
             } else {
-                content.add(Map.of("type", "text", "text", client.getMetrics()));
+                throw new IllegalArgumentException("Unknown actuator tool: " + toolName);
             }
-        } else if ("get_actuator_startup".equals(toolName)) {
-            content.add(Map.of("type", "text", "text", client.getStartup()));
-        } else {
-            throw new IllegalArgumentException("Unknown actuator tool: " + toolName);
         }
 
         return Map.of("content", content);

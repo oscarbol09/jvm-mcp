@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
  * Lightweight HTTP client for reading Spring Boot Actuator endpoints (health, metrics, startup,
  * etc.). Supports basic and bearer authentication.
  */
-public class ActuatorClient {
+public class ActuatorClient implements AutoCloseable {
 
     private static final Logger LOGGER = System.getLogger(ActuatorClient.class.getName());
 
@@ -42,12 +42,14 @@ public class ActuatorClient {
     private final ActuatorAuth auth;
     private final HttpClient httpClient;
     private final HostResolver hostResolver;
+    private final boolean ownsClient;
 
     public ActuatorClient(String baseUrl, ActuatorAuth auth) {
         this.auth = auth == null ? ActuatorAuth.NONE : auth;
         this.hostResolver = InetAddress::getAllByName;
         this.baseUrl = normalizeBaseUrl(baseUrl, this.hostResolver);
         this.httpClient = buildHttpClient(this.auth);
+        this.ownsClient = true;
     }
 
     public ActuatorClient(String baseUrl, ActuatorAuth auth, HttpClient httpClient) {
@@ -55,6 +57,7 @@ public class ActuatorClient {
         this.hostResolver = InetAddress::getAllByName;
         this.baseUrl = normalizeBaseUrl(baseUrl, this.hostResolver);
         this.httpClient = httpClient;
+        this.ownsClient = false;
     }
 
     ActuatorClient(
@@ -63,6 +66,7 @@ public class ActuatorClient {
         this.hostResolver = Objects.requireNonNull(hostResolver, "hostResolver");
         this.baseUrl = normalizeBaseUrl(baseUrl, this.hostResolver);
         this.httpClient = httpClient;
+        this.ownsClient = false;
     }
 
     /** Validates a base URL without creating an HTTP client or contacting the endpoint. */
@@ -224,6 +228,17 @@ public class ActuatorClient {
                                 + host
                                 + "' is not a loopback address");
             }
+        }
+    }
+
+    /**
+     * Closes the owned {@link HttpClient} so its SelectorManager thread, executor, and keep-alive
+     * sockets are released. A no-op when the client was injected (the caller owns its lifecycle).
+     */
+    @Override
+    public void close() {
+        if (ownsClient) {
+            httpClient.close();
         }
     }
 
