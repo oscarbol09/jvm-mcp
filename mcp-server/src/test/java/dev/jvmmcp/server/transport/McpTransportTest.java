@@ -65,6 +65,31 @@ class McpTransportTest {
     }
 
     @Test
+    @DisplayName("start normalizes a non-UTF-8 PrintStream so multibyte output stays UTF-8 (#509)")
+    void testStartWrapsNonUtf8PrintStream() {
+        ToolRegistry registry = new ToolRegistry();
+        // Server name carries a multibyte character so the output charset actually matters.
+        McpDispatcher dispatcher = new McpDispatcher(registry, "caf\u00e9-mcp", "1.0.0");
+        McpTransport transport = new McpTransport(dispatcher);
+
+        ByteArrayInputStream in =
+                new ByteArrayInputStream(
+                        ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+                                .getBytes(StandardCharsets.UTF_8));
+        ByteArrayOutputStream raw = new ByteArrayOutputStream();
+        // Unwrapped, this PrintStream would encode output as ISO-8859-1 (one byte per char).
+        PrintStream isoOut = new PrintStream(raw, true, StandardCharsets.ISO_8859_1);
+
+        int exitCode = transport.start(in, isoOut);
+        assertThat(exitCode).isZero();
+
+        byte[] bytes = raw.toByteArray();
+        // Output must be valid UTF-8 and preserve the multibyte server name, not ISO-8859-1 bytes.
+        assertThat(new String(bytes, StandardCharsets.UTF_8)).contains("caf\u00e9-mcp");
+        assertThat(bytes).contains(new byte[] {(byte) 0xC3, (byte) 0xA9}); // UTF-8 encoding of 'é'
+    }
+
+    @Test
     @DisplayName("handles exception in worker thread when dispatcher throws unexpected error")
     void testWorkerThreadCatchesException() {
         ToolRegistry registry = new ToolRegistry();

@@ -53,7 +53,15 @@ public class McpTransport {
 
     public static final int MAX_REQUEST_BYTES = 4 * 1024 * 1024; // 4MB
 
-    public int start(InputStream in, PrintStream out) {
+    public int start(InputStream in, PrintStream rawOut) {
+        // System.out (and any PrintStream argument) binds to this overload directly because
+        // PrintStream is its static type, bypassing the OutputStream overload's UTF-8 wrap.
+        // Normalize
+        // here so every entry point emits UTF-8 NDJSON regardless of the JVM's stdout.encoding.
+        final PrintStream out =
+                StandardCharsets.UTF_8.equals(rawOut.charset())
+                        ? rawOut
+                        : new PrintStream(rawOut, true, StandardCharsets.UTF_8);
         ExecutorService executor =
                 customExecutor != null
                         ? customExecutor
