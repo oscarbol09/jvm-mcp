@@ -1,6 +1,7 @@
 package dev.jvmmcp.server.transport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
@@ -8,15 +9,22 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 import dev.jvmmcp.server.protocol.McpDispatcher;
+import dev.jvmmcp.server.tool.ToolHandler;
 import dev.jvmmcp.server.tool.ToolRegistry;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +32,89 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class McpTransportTest {
+
+    @Test
+    @DisplayName(
+            "cancelling an active request interrupts its tool, releases capacity and omits its response")
+    void cancellationInterruptsToolAndFreesCapacity() throws Exception {
+        CountDownLatch started = new CountDownLatch(8);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (ToolRegistry registry = new ToolRegistry(Duration.ofSeconds(15));
+                PipedInputStream in = new PipedInputStream();
+                PrintStream requests =
+                        new PrintStream(new PipedOutputStream(in), true, StandardCharsets.UTF_8)) {
+            registry.register(
+                    new ToolHandler() {
+                        @Override
+                        public List<String> toolNames() {
+                            return List.of("slow", "fast");
+                        }
+
+                        @Override
+                        public List<Map<String, Object>> toolDefinitions() {
+                            return List.of();
+                        }
+
+                        @Override
+                        public Map<String, Object> execute(String name, Map<String, Object> args)
+                                throws Exception {
+                            if ("slow".equals(name)) {
+                                started.countDown();
+                                try {
+                                    release.await();
+                                } catch (InterruptedException e) {
+                                    if (Integer.valueOf(1).equals(args.get("request"))) {
+                                        interrupted.countDown();
+                                    }
+                                    throw e;
+                                }
+                            }
+                            return Map.of("content", List.of(Map.of("type", "text", "text", name)));
+                        }
+                    });
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            McpTransport transport = new McpTransport(new McpDispatcher(registry));
+            Thread server = Thread.ofVirtual().start(() -> transport.start(in, out));
+            try {
+                for (int id = 1; id <= 8; id++) {
+                    requests.println(
+                            "{\"jsonrpc\":\"2.0\",\"id\":"
+                                    + id
+                                    + ",\"method\":\"tools/call\",\"params\":{\"name\":\"slow\",\"arguments\":{\"request\":"
+                                    + id
+                                    + "}}}");
+                }
+                assertThat(started.await(5, TimeUnit.SECONDS))
+                        .as("all tool slots occupied")
+                        .isTrue();
+                requests.println(
+                        "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":1}}");
+                assertThat(interrupted.await(5, TimeUnit.SECONDS))
+                        .as("the matching tool was interrupted")
+                        .isTrue();
+                await().atMost(Duration.ofSeconds(5))
+                        .untilAsserted(
+                                () ->
+                                        assertThat(registry.execute("fast", Map.of()))
+                                                .doesNotContainKey("isError"));
+                requests.println(
+                        "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"fast\"}}");
+                await().atMost(Duration.ofSeconds(5))
+                        .until(() -> out.toString(StandardCharsets.UTF_8).contains("\"id\":9"));
+                assertThat(out.toString(StandardCharsets.UTF_8))
+                        .contains("\"text\":\"fast\"")
+                        .doesNotContain("\"id\":1,");
+            } finally {
+                release.countDown();
+                requests.close();
+                server.join(5000);
+            }
+            assertThat(server.isAlive()).isFalse();
+            assertThat(out.toString(StandardCharsets.UTF_8)).doesNotContain("\"id\":1,");
+        }
+    }
 
     @Test
     @DisplayName("start processes lines and writes responses to output stream")
