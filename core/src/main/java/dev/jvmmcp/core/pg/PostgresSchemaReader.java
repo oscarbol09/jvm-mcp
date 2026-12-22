@@ -147,7 +147,10 @@ public class PostgresSchemaReader implements AutoCloseable {
 
     private static String buildCacheKey(String jdbcUrl, String username, String password) {
         String secretHash = "none";
-        if (password != null && !password.isEmpty()) {
+        // Blank credentials are normalized consistently with acquirePool's HikariConfig setup
+        // (which ignores blank username/password), so a reader configured with null, "", or
+        // whitespace-only credentials maps to the same cache key and reuses the same pool.
+        if (password != null && !password.isBlank()) {
             try {
                 java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
                 byte[] digest =
@@ -161,7 +164,8 @@ public class PostgresSchemaReader implements AutoCloseable {
                 secretHash = String.valueOf(password.hashCode());
             }
         }
-        return jdbcUrl + "|" + (username != null ? username : "") + "|" + secretHash;
+        String user = (username != null && !username.isBlank()) ? username : "";
+        return jdbcUrl + "|" + user + "|" + secretHash;
     }
 
     @Override
@@ -209,47 +213,97 @@ public class PostgresSchemaReader implements AutoCloseable {
     private PoolLease acquirePool() throws SQLException {
         String cacheKey = buildCacheKey(jdbcUrl, username, password);
 
-        PoolEntry pool;
-        PoolEntry idleEviction = null;
+        // Fast path: reuse an already-initialized pool without any blocking work.
         synchronized (DATA_SOURCES) {
             if (shuttingDown) throw new SQLException("PostgreSQL pool cache is shutting down");
-            pool = DATA_SOURCES.get(cacheKey);
-            if (pool == null) {
-                HikariConfig config = new HikariConfig();
-                config.setJdbcUrl(jdbcUrl);
-                if (username != null && !username.isBlank()) {
-                    config.setUsername(username);
-                }
-                if (password != null && !password.isBlank()) {
-                    config.setPassword(password);
-                }
-                config.setMaximumPoolSize(3);
-                config.setConnectionTimeout(5000);
-                config.setIdleTimeout(600000);
-                config.setReadOnly(
-                        true); // Optimization: Schema introspection is strictly read-only
-                config.addDataSourceProperty("readOnlyMode", "always");
-
-                pool = new PoolEntry(new HikariDataSource(config));
-                DATA_SOURCES.put(cacheKey, pool);
-                if (DATA_SOURCES.size() > MAX_CACHED_POOLS) {
-                    var eldest = DATA_SOURCES.entrySet().iterator();
-                    PoolEntry evicted = eldest.next().getValue();
-                    eldest.remove();
-                    evicted.retired = true;
-                    if (evicted.activeCalls == 0) {
-                        evicted.closeStarted = true;
-                        idleEviction = evicted;
-                    } else {
-                        RETIRED_POOLS.add(evicted);
-                    }
-                }
+            PoolEntry existing = DATA_SOURCES.get(cacheKey);
+            if (existing != null) {
+                existing.activeCalls++;
+                return new PoolLease(existing);
             }
-            pool.activeCalls++;
         }
 
+        // Slow path: construct the HikariDataSource OUTSIDE the static monitor. HikariDataSource
+        // eagerly opens a JDBC connection (up to connectionTimeout, longer on a stalled TCP
+        // handshake); doing that under the lock would block acquirePool() for every other
+        // database key and stall the shutdown hook. A failed initialization is surfaced as the
+        // declared SQLException and never cached.
+        HikariDataSource created = createDataSource();
+
+        PoolEntry pool = null;
+        PoolEntry idleEviction = null;
+        boolean discardCreated = false;
+        synchronized (DATA_SOURCES) {
+            if (shuttingDown) {
+                discardCreated = true;
+            } else {
+                PoolEntry existing = DATA_SOURCES.get(cacheKey);
+                if (existing != null) {
+                    // Another thread initialized the same key while we were building ours;
+                    // reuse theirs and discard the redundant data source below.
+                    existing.activeCalls++;
+                    pool = existing;
+                    discardCreated = true;
+                } else {
+                    pool = new PoolEntry(created);
+                    DATA_SOURCES.put(cacheKey, pool);
+                    if (DATA_SOURCES.size() > MAX_CACHED_POOLS) {
+                        var eldest = DATA_SOURCES.entrySet().iterator();
+                        PoolEntry evicted = eldest.next().getValue();
+                        eldest.remove();
+                        evicted.retired = true;
+                        if (evicted.activeCalls == 0) {
+                            evicted.closeStarted = true;
+                            idleEviction = evicted;
+                        } else {
+                            RETIRED_POOLS.add(evicted);
+                        }
+                    }
+                    pool.activeCalls++;
+                }
+            }
+        }
+
+        if (discardCreated) closeDataSource(created);
         if (idleEviction != null) closePool(idleEviction);
+        if (pool == null) throw new SQLException("PostgreSQL pool cache is shutting down");
         return new PoolLease(pool);
+    }
+
+    private HikariDataSource createDataSource() throws SQLException {
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(jdbcUrl);
+        if (username != null && !username.isBlank()) {
+            config.setUsername(username);
+        }
+        if (password != null && !password.isBlank()) {
+            config.setPassword(password);
+        }
+        config.setMaximumPoolSize(3);
+        config.setConnectionTimeout(5000);
+        config.setIdleTimeout(600000);
+        config.setReadOnly(true); // Optimization: Schema introspection is strictly read-only
+        config.addDataSourceProperty("readOnlyMode", "always");
+        try {
+            return new HikariDataSource(config);
+        } catch (RuntimeException e) {
+            // HikariDataSource throws PoolInitializationException (a RuntimeException) when the
+            // initial connection cannot be opened. Surface it as the declared SQLException so
+            // callers see a consistent checked contract, and leave the cache untouched.
+            throw new SQLException("Failed to initialize PostgreSQL connection pool", e);
+        }
+    }
+
+    private static void closeDataSource(HikariDataSource dataSource) {
+        try {
+            dataSource.close();
+        } catch (Exception e) {
+            // Driver exception messages may contain connection URLs or credentials.
+            LOGGER.log(
+                    Logger.Level.DEBUG,
+                    "Failed to close redundant PostgreSQL pool ({0})",
+                    e.getClass().getName());
+        }
     }
 
     public SchemaInfo inspectSchema(String schemaName) throws SQLException {
