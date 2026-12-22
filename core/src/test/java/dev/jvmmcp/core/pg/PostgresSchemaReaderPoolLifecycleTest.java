@@ -1,6 +1,7 @@
 package dev.jvmmcp.core.pg;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -40,16 +41,30 @@ class PostgresSchemaReaderPoolLifecycleTest {
     private final Map<HikariDataSource, HikariConfig> configs = new IdentityHashMap<>();
     private ExecutorService workers;
     private MockedConstruction<HikariDataSource> pools;
+    private Object cacheMonitor;
+    private final AtomicBoolean initHeldCacheMonitor = new AtomicBoolean();
+    private final AtomicReference<RuntimeException> pendingInitFailure = new AtomicReference<>();
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         workers = Executors.newVirtualThreadPerTaskExecutor();
+        cacheMonitor = cache();
         // Construction mocks are thread-local: seed pools on this thread, then let workers
         // exercise the real shared cache and lifecycle with those pools.
         pools =
                 mockConstruction(
                         HikariDataSource.class,
                         (pool, context) -> {
+                            // Record whether initialization ran while holding the cache monitor
+                            // (issue #501: it must not) and allow a test to simulate a failing
+                            // HikariDataSource initialization.
+                            if (Thread.holdsLock(cacheMonitor)) {
+                                initHeldCacheMonitor.set(true);
+                            }
+                            RuntimeException failure = pendingInitFailure.getAndSet(null);
+                            if (failure != null) {
+                                throw failure;
+                            }
                             Fixture fixture = fixture(pool);
                             fixtures.put(pool, fixture);
                             if (!context.arguments().isEmpty()
@@ -415,6 +430,50 @@ class PostgresSchemaReaderPoolLifecycleTest {
         verify(fixture.pool()).close();
         other.findMissingIndexes("public");
         assertThat(cache()).hasSize(5);
+    }
+
+    @Test
+    void poolInitializationRunsOutsideCacheMonitor() throws Exception {
+        seed(Operation.SCHEMA);
+        assertThat(initHeldCacheMonitor)
+                .as(
+                        "HikariDataSource initialization must not run while holding the"
+                                + " DATA_SOURCES monitor (issue #501)")
+                .isFalse();
+    }
+
+    @Test
+    void failedInitializationThrowsSqlExceptionAndIsNotCached() throws Exception {
+        RuntimeException poolInitFailure = new RuntimeException("pool init failed");
+        pendingInitFailure.set(poolInitFailure);
+        String url = urlPrefix + "_failinit";
+        PostgresSchemaReader reader = new PostgresSchemaReader(url, null, null);
+        readers.add(reader);
+
+        assertThatThrownBy(() -> reader.inspectSchema("public"))
+                .isInstanceOf(SQLException.class)
+                .hasRootCause(poolInitFailure);
+
+        synchronized (cacheMonitor) {
+            assertThat(cache().keySet()).noneMatch(key -> key.startsWith(url));
+        }
+    }
+
+    @Test
+    void blankCredentialsReuseTheNullCredentialPool() throws Exception {
+        String url = urlPrefix + "_creds";
+        PostgresSchemaReader withNulls = new PostgresSchemaReader(url, null, null);
+        readers.add(withNulls);
+        withNulls.inspectSchema("public");
+        int constructedAfterFirst = pools.constructed().size();
+
+        PostgresSchemaReader withBlanks = new PostgresSchemaReader(url, "   ", "   ");
+        readers.add(withBlanks);
+        withBlanks.inspectSchema("public");
+
+        assertThat(pools.constructed())
+                .as("blank username/password must map to the same cache key as null credentials")
+                .hasSize(constructedAfterFirst);
     }
 
     @Test
