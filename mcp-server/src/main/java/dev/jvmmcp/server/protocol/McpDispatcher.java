@@ -40,6 +40,14 @@ public class McpDispatcher {
             new AtomicReference<>(LifecycleState.UNINITIALIZED);
     private final AtomicReference<String> negotiatedProtocolVersion =
             new AtomicReference<>(PROTOCOL_VERSION);
+    private final ThreadLocal<RequestObserver> requestObserver = new ThreadLocal<>();
+
+    /** Observes the individual requests dispatched from a transport frame. */
+    public interface RequestObserver {
+        boolean before(Map<String, Object> request);
+
+        void after(Map<String, Object> request, Optional<Map<String, Object>> response);
+    }
 
     public McpDispatcher(ToolRegistry toolRegistry) {
         this(toolRegistry, "jvm-mcp", JvmMcp.getVersion());
@@ -98,6 +106,34 @@ public class McpDispatcher {
                         null, "Invalid Request: top-level JSON value must be an object or array"));
     }
 
+    /** Dispatches a frame while observing each request, including requests inside a batch. */
+    public Optional<Object> dispatch(String requestLine, RequestObserver observer) {
+        RequestObserver previous = requestObserver.get();
+        requestObserver.set(observer);
+        try {
+            return dispatch(requestLine);
+        } finally {
+            if (previous == null) {
+                requestObserver.remove();
+            } else {
+                requestObserver.set(previous);
+            }
+        }
+    }
+
+    /** Returns the target of a well-formed cancellation notification, if present. */
+    public static Optional<Object> cancellationRequestId(Map<?, ?> request) {
+        if (!"2.0".equals(request.get("jsonrpc"))
+                || request.containsKey("id")
+                || !"notifications/cancelled".equals(request.get("method"))
+                || !(request.get("params") instanceof Map<?, ?> params)
+                || (params.containsKey("reason") && !(params.get("reason") instanceof String))) {
+            return Optional.empty();
+        }
+        Object id = params.get("requestId");
+        return id instanceof String || id instanceof Number ? Optional.of(id) : Optional.empty();
+    }
+
     private Optional<Object> handleBatch(List<?> batch) {
         if (batch.isEmpty()) {
             return Optional.of(
@@ -128,6 +164,23 @@ public class McpDispatcher {
         if (req == null) {
             return Optional.empty();
         }
+
+        RequestObserver observer = requestObserver.get();
+        if (observer != null && !observer.before(req)) {
+            return Optional.empty();
+        }
+        Optional<Map<String, Object>> response = Optional.empty();
+        try {
+            response = handleRequestUnobserved(req);
+            return response;
+        } finally {
+            if (observer != null) {
+                observer.after(req, response);
+            }
+        }
+    }
+
+    private Optional<Map<String, Object>> handleRequestUnobserved(Map<String, Object> req) {
 
         // 1. Validate id type first to avoid echoing an invalid id in error responses.
         if (req.containsKey("id")) {
@@ -196,6 +249,11 @@ public class McpDispatcher {
     }
 
     private Map<String, Object> processMethod(String method, Map<String, Object> req) {
+        if ("notifications/cancelled".equals(method) && !req.containsKey("id")) {
+            return cancellationRequestId(req).isPresent()
+                    ? Map.of()
+                    : invalidParamsError("Invalid cancellation params");
+        }
         if ("initialize".equals(method)) {
             Map<String, Object> params = requireObjectParams(req);
             if (params == null) {

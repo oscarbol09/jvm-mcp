@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.jvmmcp.server.tool.ToolHandler;
 import dev.jvmmcp.server.tool.ToolRegistry;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -20,6 +21,99 @@ class McpDispatcherTest {
 
     private ToolRegistry registry;
     private McpDispatcher dispatcher;
+
+    @Test
+    void cancellationNotificationRequiresAValidTargetAndEnvelope() {
+        Map<String, Object> valid =
+                Map.of(
+                        "jsonrpc", "2.0",
+                        "method", "notifications/cancelled",
+                        "params", Map.of("requestId", 3, "reason", "no longer needed"));
+        assertThat(McpDispatcher.cancellationRequestId(valid)).contains(3);
+        assertThat(
+                        McpDispatcher.cancellationRequestId(
+                                Map.of(
+                                        "jsonrpc",
+                                        "2.0",
+                                        "method",
+                                        "notifications/cancelled",
+                                        "params",
+                                        Map.of("requestId", "3"))))
+                .contains("3");
+        assertThat(
+                        McpDispatcher.cancellationRequestId(
+                                Map.of(
+                                        "jsonrpc",
+                                        "2.0",
+                                        "id",
+                                        9,
+                                        "method",
+                                        "notifications/cancelled",
+                                        "params",
+                                        Map.of("requestId", 3))))
+                .isEmpty();
+        assertThat(
+                        McpDispatcher.cancellationRequestId(
+                                Map.of(
+                                        "jsonrpc",
+                                        "1.0",
+                                        "method",
+                                        "notifications/cancelled",
+                                        "params",
+                                        Map.of("requestId", 3))))
+                .isEmpty();
+        assertThat(
+                        McpDispatcher.cancellationRequestId(
+                                Map.of(
+                                        "jsonrpc",
+                                        "2.0",
+                                        "method",
+                                        "notifications/cancelled",
+                                        "params",
+                                        Map.of("requestId", true))))
+                .isEmpty();
+        assertThat(
+                        McpDispatcher.cancellationRequestId(
+                                Map.of(
+                                        "jsonrpc",
+                                        "2.0",
+                                        "method",
+                                        "notifications/cancelled",
+                                        "params",
+                                        Map.of("requestId", 3, "reason", 1))))
+                .isEmpty();
+        assertThat(dispatcher.handleRequest(valid)).isEmpty();
+    }
+
+    @Test
+    void requestObserverHandlesBatchItemsAndIsScopedToDispatch() {
+        List<Object> observedIds = new ArrayList<>();
+        McpDispatcher.RequestObserver observer =
+                new McpDispatcher.RequestObserver() {
+                    @Override
+                    public boolean before(Map<String, Object> request) {
+                        observedIds.add(request.get("id"));
+                        return !Integer.valueOf(1).equals(request.get("id"));
+                    }
+
+                    @Override
+                    public void after(
+                            Map<String, Object> request, Optional<Map<String, Object>> response) {
+                        assertThat(response).isPresent();
+                    }
+                };
+        Object result =
+                dispatcher
+                        .dispatch(
+                                "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}]",
+                                observer)
+                        .orElseThrow();
+        assertThat(observedIds).containsExactly(1, 2);
+        assertThat(result)
+                .isEqualTo(List.of(Map.of("jsonrpc", "2.0", "id", 2, "result", Map.of())));
+        assertThat(dispatcher.dispatch("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"))
+                .isPresent();
+    }
 
     @BeforeEach
     void setUp() {
