@@ -187,6 +187,49 @@ public final class PostgresJdbcUrlValidator {
                 throw new IllegalArgumentException(
                         "Security Protection: Unsupported sslmode value; allowed modes: prefer, require, verify-ca, verify-full");
             }
+            // pgjdbc parses URL query parameters before Hikari's dataSourceProperties, so
+            // ?readOnlyMode=ignore|transaction would override the "always" we set in code and
+            // leave the introspection session writable. Only "always" keeps it read-only.
+            if ("readonlymode".equals(param.name()) && !"always".equals(param.value())) {
+                throw new IllegalArgumentException(
+                        "Security Protection: readOnlyMode must be 'always'; '"
+                                + param.value()
+                                + "' would allow writes on the introspection connection");
+            }
+            if ("currentschema".equals(param.name())) {
+                validateCurrentSchema(param.value());
+            }
+        }
+    }
+
+    /**
+     * Rejects a {@code currentSchema} value that would hijack {@code search_path}. A value such as
+     * {@code untrusted,pg_catalog} pushes an attacker-controlled schema ahead of {@code
+     * pg_catalog}, letting a shadow function resolve before the built-in it impersonates. Only
+     * well-formed schema identifiers are allowed, and {@code pg_catalog} may not be listed
+     * explicitly.
+     */
+    private static void validateCurrentSchema(String value) {
+        if (value.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Security Protection: currentSchema must not be empty");
+        }
+        for (String rawSchema : value.split(",", -1)) {
+            String schema = rawSchema.trim();
+            if (schema.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Security Protection: currentSchema must not contain empty entries");
+            }
+            if (schema.equals("pg_catalog")) {
+                throw new IllegalArgumentException(
+                        "Security Protection: currentSchema must not reorder pg_catalog in the search_path");
+            }
+            // Value is already lower-cased; a valid unquoted PostgreSQL identifier is a letter or
+            // underscore followed by letters, digits, underscores or dollar signs (max 63 bytes).
+            if (schema.length() > 63 || !schema.matches("[a-z_][a-z0-9_$]*")) {
+                throw new IllegalArgumentException(
+                        "Security Protection: Invalid currentSchema identifier: " + schema);
+            }
         }
     }
 

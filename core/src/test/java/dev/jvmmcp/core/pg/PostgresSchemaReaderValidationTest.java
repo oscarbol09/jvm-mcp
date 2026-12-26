@@ -220,6 +220,58 @@ class PostgresSchemaReaderValidationTest {
                 .hasMessageContaining("Unsupported sslmode value");
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "jdbc:postgresql://localhost:5432/db?readOnlyMode=ignore",
+                "jdbc:postgresql://localhost:5432/db?readOnlyMode=transaction",
+                "jdbc:postgresql://localhost:5432/db?readOnlyMode=IGNORE"
+            })
+    @DisplayName("readOnlyMode values other than 'always' are rejected (would allow writes)")
+    void shouldRejectNonAlwaysReadOnlyMode(String url) {
+        assertThatThrownBy(() -> PostgresSchemaReader.validateJdbcUrl(url))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("readOnlyMode must be 'always'");
+    }
+
+    @Test
+    @DisplayName("readOnlyMode=always is accepted")
+    void shouldAcceptReadOnlyModeAlways() {
+        assertThatCode(
+                        () ->
+                                PostgresSchemaReader.validateJdbcUrl(
+                                        "jdbc:postgresql://localhost:5432/db?readOnlyMode=always"))
+                .doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "jdbc:postgresql://localhost:5432/db?currentSchema=untrusted,pg_catalog",
+                "jdbc:postgresql://localhost:5432/db?currentSchema=pg_catalog",
+                "jdbc:postgresql://localhost:5432/db?currentSchema=PG_CATALOG,public"
+            })
+    @DisplayName("currentSchema that reorders pg_catalog in search_path is rejected")
+    void shouldRejectSearchPathHijackViaCurrentSchema(String url) {
+        assertThatThrownBy(() -> PostgresSchemaReader.validateJdbcUrl(url))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("pg_catalog");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "jdbc:postgresql://localhost:5432/db?currentSchema=public,$(evil)",
+                "jdbc:postgresql://localhost:5432/db?currentSchema=a;drop",
+                "jdbc:postgresql://localhost:5432/db?currentSchema=valid,,public"
+            })
+    @DisplayName("currentSchema with malformed or empty identifiers is rejected")
+    void shouldRejectMalformedCurrentSchema(String url) {
+        assertThatThrownBy(() -> PostgresSchemaReader.validateJdbcUrl(url))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("currentSchema");
+    }
+
     @Test
     @DisplayName(
             "validateSchemaName accepts valid SQL identifiers and defaults blank/null to public")
