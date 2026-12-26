@@ -17,9 +17,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Manages stdio transport, line reading loop, virtual-thread concurrency, synchronized response
@@ -30,7 +32,13 @@ public class McpTransport {
     private final McpDispatcher dispatcher;
     private final ExecutorService customExecutor;
     private final Duration shutdownTimeout;
-    private final Object responseLock = new Object();
+    private final ReentrantLock responseLock = new ReentrantLock();
+
+    private static final class OutputExecutorHolder {
+        private static final ExecutorService EXECUTOR =
+                Executors.newCachedThreadPool(
+                        Thread.ofPlatform().daemon().name("mcp-stdio-output-", 0).factory());
+    }
 
     public McpTransport(McpDispatcher dispatcher) {
         this(dispatcher, null);
@@ -277,7 +285,8 @@ public class McpTransport {
 
         private void finish(PrintStream out, Object response) {
             // Reserve output order before deciding which responses are still cancellable.
-            synchronized (responseLock) {
+            responseLock.lock();
+            try {
                 Object filtered = response;
                 synchronized (session.lock) {
                     if (response instanceof List<?> batch) {
@@ -303,6 +312,8 @@ public class McpTransport {
                     }
                 }
                 sendResponse(out, filtered);
+            } finally {
+                responseLock.unlock();
             }
         }
     }
@@ -319,13 +330,32 @@ public class McpTransport {
             Object id = response instanceof Map<?, ?> map ? validId(map.get("id")) : null;
             frame = SimpleJson.toJson(internalError(id));
         }
+        responseLock.lock();
         try {
-            synchronized (responseLock) {
-                out.println(frame);
-                out.flush();
-                if (out.checkError()) {
-                    System.err.println("[jvm-mcp] Failed to write response");
-                }
+            if (!Thread.currentThread().isVirtual()) {
+                writeFrame(out, frame);
+                return;
+            }
+            // PrintStream uses intrinsic locks, so run blocking writes on a platform thread.
+            String outputFrame = frame;
+            try {
+                CompletableFuture.runAsync(
+                                () -> writeFrame(out, outputFrame), OutputExecutorHolder.EXECUTOR)
+                        .join();
+            } catch (RuntimeException e) {
+                System.err.println("[jvm-mcp] Failed to write response");
+            }
+        } finally {
+            responseLock.unlock();
+        }
+    }
+
+    private void writeFrame(PrintStream out, String frame) {
+        try {
+            out.println(frame);
+            out.flush();
+            if (out.checkError()) {
+                System.err.println("[jvm-mcp] Failed to write response");
             }
         } catch (Throwable t) {
             System.err.println("[jvm-mcp] Failed to write response");
