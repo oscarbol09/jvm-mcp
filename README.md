@@ -367,9 +367,17 @@ side effects; they do not imply application-data writes.
 
 `openWorldHint` is true for PostgreSQL, Actuator, and Spring bean inspection (which
 can discover beans over HTTP), and false for JVM diagnostics. Titles and annotations
-are additive metadata extensions to the advertised MCP `2024-11-05` protocol,
-using fields from newer MCP revisions; older clients may ignore them. Annotations
-are hints, not authorization controls or guarantees of side-effect-free execution.
+are additive metadata fields; clients that negotiate `2024-11-05` may ignore them.
+Annotations are hints, not authorization controls or guarantees of side-effect-free
+execution.
+
+The server supports MCP protocol revisions `2026-07-28` and `2024-11-05`. On
+`initialize` it answers with the version the client requests when that version is
+supported, and falls back to `2024-11-05` for a missing or unknown version. Clients
+can also call `server/discover` without initializing: it returns
+`supportedVersions` (`["2026-07-28", "2024-11-05"]`), the `tools` capability, server
+info under `_meta` and short instructions. `tools/list` and `tools/call` also work
+without a prior `initialize` handshake, for stateless `2026-07-28` clients.
 
 PostgreSQL tools resolve credentials from explicit `user` / `password` arguments first,
 then `PGUSER` / `PGPASSWORD`, then the legacy `PG_USER` / `PG_PASSWORD` aliases.
