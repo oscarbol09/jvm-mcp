@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import picocli.CommandLine;
@@ -148,6 +149,52 @@ class DoctorCommandTest {
         out.reset();
         DoctorCommand.checkJvmVendor(null, null, ps);
         assertThat(out.toString()).contains("HotSpot-compatible JVM detected (Standard)");
+    }
+
+    @Test
+    @DisplayName("checkJvmVendor detects IBM/OpenJ9 vendors under a Turkish default locale")
+    void shouldDetectIbmVendorInTurkishLocale() {
+        Locale originalDefault = Locale.getDefault();
+        Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PrintStream ps = new PrintStream(out);
+        try {
+            Locale turkish = Locale.forLanguageTag("tr-TR");
+            Locale.setDefault(turkish);
+            Locale.setDefault(Locale.Category.FORMAT, turkish);
+
+            // "IBM".toLowerCase() in tr-TR yields "ıbm", which does not contain "ibm".
+            DoctorCommand.checkJvmVendor("IBM Corporation", "Eclipse OpenJ9 VM", ps);
+            assertThat(out.toString()).contains("Detected OpenJ9 / IBM JVM");
+
+            out.reset();
+            DoctorCommand.checkJvmVendor("Eclipse Adoptium", "OpenJDK 64-Bit Server VM", ps);
+            assertThat(out.toString())
+                    .contains("HotSpot-compatible JVM detected (Eclipse Adoptium)");
+        } finally {
+            Locale.setDefault(originalDefault);
+            Locale.setDefault(Locale.Category.FORMAT, originalFormat);
+        }
+    }
+
+    @Test
+    @DisplayName("isLinuxOperatingSystem detects Linux regardless of the default locale")
+    void shouldDetectLinuxOperatingSystemInTurkishLocale() {
+        Locale originalDefault = Locale.getDefault();
+        Locale originalFormat = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale turkish = Locale.forLanguageTag("tr-TR");
+            Locale.setDefault(turkish);
+            Locale.setDefault(Locale.Category.FORMAT, turkish);
+
+            assertThat(DoctorCommand.isLinuxOperatingSystem("Linux")).isTrue();
+            assertThat(DoctorCommand.isLinuxOperatingSystem("LINUX")).isTrue();
+            assertThat(DoctorCommand.isLinuxOperatingSystem("Windows 11")).isFalse();
+            assertThat(DoctorCommand.isLinuxOperatingSystem(null)).isFalse();
+        } finally {
+            Locale.setDefault(originalDefault);
+            Locale.setDefault(Locale.Category.FORMAT, originalFormat);
+        }
     }
 
     @Test

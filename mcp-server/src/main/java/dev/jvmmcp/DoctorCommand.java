@@ -1,6 +1,7 @@
 package dev.jvmmcp;
 
 import dev.jvmmcp.core.attach.JvmAttachService;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import picocli.CommandLine.Command;
 
@@ -41,8 +42,7 @@ public class DoctorCommand implements Callable<Integer> {
                 System.out);
         checkContainerEnvironment(System.out);
 
-        String osName = System.getProperty("os.name", "").toLowerCase();
-        if (osName.contains("linux")) {
+        if (isLinuxOperatingSystem(System.getProperty("os.name", ""))) {
             checkLinuxPtraceScope(System.out);
         }
         System.out.println();
@@ -104,7 +104,7 @@ public class DoctorCommand implements Callable<Integer> {
     static void checkJvmVendor(String vendor, String vmName, java.io.PrintStream out) {
         String combined =
                 ((vendor != null ? vendor : "") + " " + (vmName != null ? vmName : ""))
-                        .toLowerCase();
+                        .toLowerCase(Locale.ROOT);
         if (combined.contains("openj9")
                 || combined.contains("semeru")
                 || combined.contains("ibm")) {
@@ -116,6 +116,10 @@ public class DoctorCommand implements Callable<Integer> {
                             + (vendor != null && !vendor.isBlank() ? vendor : "Standard")
                             + "). Dynamic Attach API fully supported.");
         }
+    }
+
+    static boolean isLinuxOperatingSystem(String osName) {
+        return (osName != null ? osName : "").toLowerCase(Locale.ROOT).contains("linux");
     }
 
     static void checkContainerEnvironment(java.io.PrintStream out) {
