@@ -354,8 +354,10 @@ Every tool publishes a human-readable `title` and an object `inputSchema` with
 `additionalProperties: false`. Integral parameters use `integer` with the runtime
 bounds and defaults; PID and blocked-duration values are capped at `Long.MAX_VALUE`.
 A configured default PID is included in the schema. These schemas guide clients;
-runtime parsing retains numeric-string support and limit clamping, and does not
-reject unknown keys solely because of `additionalProperties: false`.
+at runtime, `ToolRegistry` enforces closed schemas: `additionalProperties: false`
+rejects unknown keys with an actionable error listing the allowed arguments,
+while retaining numeric-string coercion and range clamping for declared
+parameters.
 
 Tool annotations use `readOnlyHint: true` for `list_jvms`, PostgreSQL inspection,
 and Actuator GET requests. PID-based JVM diagnostics and Spring bean inspection
